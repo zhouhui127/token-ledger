@@ -6,7 +6,7 @@ $node = (Get-Command node).Source
 $desktopDir = Join-Path $repo 'desktop'
 New-Item -ItemType Directory -Force -Path $desktopDir | Out-Null
 $vbs = Join-Path $desktopDir 'launch.vbs'
-$ico = Join-Path $desktopDir 'token-ledger.ico'
+$ico = Join-Path $desktopDir 'token-ledger-v2.ico'
 
 $vbsContent = @(
   'Set sh = CreateObject("WScript.Shell")',

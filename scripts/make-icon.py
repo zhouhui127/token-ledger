@@ -110,7 +110,9 @@ def main():
         offset += len(img)
     for s, img in images:
         ico += img
-    ico_path = os.path.join(root, 'desktop', 'token-ledger.ico')
+    # 文件名带版本号：Explorer 图标缓存按路径键控，同路径换内容不刷新；
+    # 每次重设计 bump 版本号（v2/v3...）并同步 install-shortcut.ps1 的 $ico
+    ico_path = os.path.join(root, 'desktop', 'token-ledger-v2.ico')
     os.makedirs(os.path.dirname(ico_path), exist_ok=True)
     io.open(ico_path, 'wb').write(ico)
     png(renders[256], 256, os.path.join(root, 'docs', 'icon-preview.png'))
