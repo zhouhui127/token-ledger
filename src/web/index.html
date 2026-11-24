@@ -1,0 +1,1463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Token Ledger · 本机 token 账本</title>
+<script>
+  // 首帧前定主题，避免闪烁：用户选择 > 系统偏好 > 浅色
+  try {
+    var t = localStorage.getItem('tl-theme');
+    if (t !== 'light' && t !== 'dark') {
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.dataset.theme = t;
+  } catch (e) { document.documentElement.dataset.theme = 'light'; }
+</script>
+<style>
+  :root {
+    --paper: #F6F5F1;
+    --card: #FFFFFF;
+    --ink: #1E241E;
+    --muted: #6B7268;
+    --faint: #9AA096;
+    --line: #E4E1D8;
+    --line-soft: #EFEDE6;
+    --accent: #2F6B5A;
+    --accent-soft: #E8F0EC;
+    --c-fresh: #5B84A8;
+    --c-cacheread: #A8C5B8;
+    --c-cachewrite: #D9A441;
+    --c-output: #2F6B5A;
+    --warn-bg: #F7EEDC;
+    --warn-ink: #8A6D2F;
+    --warn-line: #EAD9B4;
+    --bad-bg: #F5E8E6;
+    --bad-ink: #A05242;
+    --bad-line: #E5C6BF;
+    --header-bg: rgba(246,245,241,.92);
+    --hover: #FAF9F5;
+    --tip-bg: #262B26;
+    --tip-ink: #F3F2EC;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(30,36,30,.04), 0 4px 14px rgba(30,36,30,.05);
+    color-scheme: light;
+  }
+  [data-theme="dark"] {
+    --paper: #141714;
+    --card: #1C201B;
+    --ink: #E9E7DF;
+    --muted: #A0A79B;
+    --faint: #71786E;
+    --line: #2E332C;
+    --line-soft: #262B24;
+    --accent: #7CC4A4;
+    --accent-soft: #233529;
+    --c-fresh: #7FA8CC;
+    --c-cacheread: #5E8F7C;
+    --c-cachewrite: #E0B45C;
+    --c-output: #7CC4A4;
+    --warn-bg: #332C1B;
+    --warn-ink: #D9B45C;
+    --warn-line: #4A3F26;
+    --bad-bg: #33231F;
+    --bad-ink: #D98A76;
+    --bad-line: #4A332C;
+    --header-bg: rgba(20,23,20,.92);
+    --hover: #222721;
+    --tip-bg: #E9E7DF;
+    --tip-ink: #1E241E;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 14px rgba(0,0,0,.25);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--paper); color: var(--ink); }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px; line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    padding-bottom: 60px;
+  }
+  button { font: inherit; cursor: pointer; }
+  input, select { font: inherit; color: var(--ink); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- 顶栏 ---------- */
+  header {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--header-bg); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    padding: 14px 28px 0;
+  }
+  .iconbtn { padding: 6px 11px; line-height: 1; font-size: 14px; }
+  .ic-sun { display: none; }
+  [data-theme="dark"] .ic-sun { display: inline; }
+  [data-theme="dark"] .ic-moon { display: none; }
+  [data-theme="dark"] .btn.primary { color: #14171A; }
+  [data-theme="dark"] .btn.primary:hover { background: #8FD0B2; color: #14171A; }
+  [data-theme="dark"] .b-contract { background: #233529; color: #7CC4A4; }
+  [data-theme="dark"] .b-official { background: #22303E; color: #8FB8DC; }
+  [data-theme="dark"] .b-credit { background: #2E2839; color: #B79FD6; }
+  .gl { stroke: var(--line-soft); }
+  .ax { fill: var(--faint); }
+  .emptybar { fill: var(--line); }
+  .topline { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+  .brand svg { display: block; }
+  .brand h1 { font-size: 17px; font-weight: 650; letter-spacing: .2px; }
+  .brand small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 400; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line); background: var(--card);
+    border-radius: 999px; padding: 4px 12px; font-size: 12px; color: var(--muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.ok { background: #3D9970; box-shadow: 0 0 0 3px rgba(61,153,112,.15); }
+  .dot.bad { background: #C0654F; box-shadow: 0 0 0 3px rgba(192,101,79,.15); }
+  .dot.warn { background: #D9A441; box-shadow: 0 0 0 3px rgba(217,164,65,.15); }
+  select, .btn {
+    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: 8px; padding: 6px 12px; font-size: 13px;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #28594B; color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  nav { display: flex; gap: 2px; margin-top: 12px; }
+  nav button {
+    background: none; border: none; padding: 8px 16px 10px;
+    color: var(--muted); font-size: 13.5px; border-bottom: 2px solid transparent;
+  }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 28px; }
+
+  /* ---------- 提示条 ---------- */
+  .alerts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .alert {
+    display: flex; align-items: center; gap: 10px;
+    border-radius: var(--radius); padding: 9px 14px; font-size: 13px;
+    border: 1px solid;
+  }
+  .alert.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-ink); }
+  .alert.bad { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-ink); }
+  .alert a { color: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+  /* ---------- 卡片与 KPI ---------- */
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+  .card-h {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 14px 18px 0;
+  }
+  .card-h h2 { font-size: 14px; font-weight: 650; }
+  .card-h .sub { font-size: 12px; color: var(--faint); }
+  .card-b { padding: 12px 18px 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
+  .kpi { padding: 16px 18px; }
+  .kpi .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .kpi .value { font-size: 26px; font-weight: 680; letter-spacing: -.3px; line-height: 1.2; }
+  .kpi .value small { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .kpi .sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .kpi .sub b { font-weight: 600; color: var(--ink); }
+  .splitbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 10px; background: var(--line-soft); }
+  .splitbar i { display: block; height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 9px; height: 9px; border-radius: 2.5px; display: inline-block; flex: none; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .trendcard { margin-top: 14px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .chip {
+    border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+    padding: 3px 11px; font-size: 12px; color: var(--muted);
+  }
+  .chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+  /* ---------- 表格 ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; font-size: 11.5px; font-weight: 600; color: var(--faint);
+    text-transform: none; padding: 8px 10px; border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  td.r, th.r { text-align: right; }
+  tr:hover td { background: var(--hover); }
+  .badge {
+    display: inline-block; border-radius: 5px; padding: 1px 8px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .b-contract { background: var(--accent-soft); color: var(--accent); }
+  .b-official { background: #E8EEF5; color: #3D6289; }
+  .b-placeholder { background: var(--warn-bg); color: var(--warn-ink); }
+  .b-unpriced { background: var(--bad-bg); color: var(--bad-ink); }
+  .b-credit { background: #EEE8F5; color: #6B4E8E; }
+  .b-reference { background: var(--warn-bg); color: var(--warn-ink); }
+  [data-theme="dark"] .b-reference { background: #332C1B; color: #D9B45C; }
+  .b-covered { background: #E4EEE9; color: #4A7A68; }
+  [data-theme="dark"] .b-covered { background: #20281F; color: #8FA79A; }
+  .b-builtin { background: var(--line-soft); color: var(--muted); }
+
+  /* ---------- 工具行 ---------- */
+  .toolrow { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+  .toolrow:last-child { border-bottom: none; }
+  .toolrow .tname { font-weight: 600; font-size: 13.5px; min-width: 110px; }
+  .toolrow .tstat { font-size: 11.5px; color: var(--faint); }
+  .toolrow .tnums { margin-left: auto; text-align: right; }
+  .toolrow .tnums .big { font-weight: 650; font-size: 14px; }
+  .toolrow .tnums .small { font-size: 11.5px; color: var(--muted); }
+  .toolrow.muted .tname { color: var(--muted); font-weight: 500; }
+  .tag { font-size: 10.5px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--faint); margin-left: 6px; vertical-align: 1px; }
+
+  /* ---------- 会话抽屉 ---------- */
+  #drawerWrap { position: fixed; inset: 0; z-index: 80; display: none; }
+  #drawerWrap.open { display: block; }
+  #drawerBack { position: absolute; inset: 0; background: rgba(10,12,10,.45); }
+  #drawer {
+    position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 94vw);
+    background: var(--card); border-left: 1px solid var(--line);
+    box-shadow: -8px 0 30px rgba(0,0,0,.18);
+    overflow-y: auto; padding: 20px 22px;
+  }
+  #drawer h3 { font-size: 15px; font-weight: 650; margin-bottom: 2px; word-break: break-all; }
+  #drawer .dsub { font-size: 12px; color: var(--muted); margin-bottom: 12px; word-break: break-all; }
+  #drawerClose { position: absolute; top: 14px; right: 16px; border: none; background: none; font-size: 20px; color: var(--muted); cursor: pointer; }
+  #drawerClose:hover { color: var(--ink); }
+  .dtotals { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+  .dtotals div { font-size: 12px; color: var(--muted); }
+  .dtotals b { display: block; font-size: 17px; color: var(--ink); font-weight: 650; }
+  tr.clickable { cursor: pointer; }
+
+  /* ---------- 图表 ---------- */
+  .chartwrap { position: relative; }
+  svg text { font-family: inherit; }
+  #tip {
+    position: fixed; z-index: 99; pointer-events: none; display: none;
+    background: var(--tip-bg); color: var(--tip-ink); border-radius: 8px;
+    padding: 8px 12px; font-size: 12px; line-height: 1.6;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25); max-width: 260px;
+  }
+  #tip b { font-weight: 650; }
+
+  /* ---------- 明细/价格 ---------- */
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .filters label { font-size: 12px; color: var(--muted); }
+  .filters input, .filters select {
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 13px; background: var(--card);
+  }
+  .pager { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+  .formgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 14px; }
+  .formgrid .full { grid-column: 1 / -1; }
+  .field label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .field label.oneline { white-space: nowrap; }
+  .info {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--warn-bg); color: var(--warn-ink);
+    font-size: 10px; font-weight: 700; font-style: normal;
+    margin-left: 6px; vertical-align: 1px;
+    cursor: help; position: relative; outline: none;
+  }
+  .info:hover::after, .info:focus::after {
+    content: attr(data-tip);
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: calc(100% + 7px); width: 250px;
+    background: var(--tip-bg); color: var(--tip-ink);
+    padding: 8px 11px; border-radius: 8px;
+    font-size: 12px; font-weight: 400; line-height: 1.55; white-space: normal;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    z-index: 60; pointer-events: none;
+  }
+  .field input, .field select {
+    width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; font-size: 13px; background: var(--card);
+  }
+  .field input:focus, .field select:focus, .filters input:focus { outline: 2px solid rgba(47,107,90,.25); border-color: var(--accent); }
+  .hint { font-size: 12px; color: var(--faint); margin-top: 8px; }
+  .rowbtns { display: flex; gap: 6px; }
+  .mini {
+    border: 1px solid var(--line); background: var(--card); border-radius: 6px;
+    padding: 2px 9px; font-size: 11.5px; color: var(--muted);
+  }
+  .mini:hover { border-color: var(--accent); color: var(--accent); }
+  .mini.danger:hover { border-color: var(--bad-ink); color: var(--bad-ink); }
+
+  #toast {
+    position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+    background: var(--tip-bg); color: var(--tip-ink); padding: 10px 20px; border-radius: 9px;
+    font-size: 13px; display: none; z-index: 100; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  }
+  footer { max-width: 1280px; margin: 26px auto 0; padding: 0 28px; font-size: 11.5px; color: var(--faint); }
+  .empty { padding: 30px; text-align: center; color: var(--faint); font-size: 13px; }
+  .hidden { display: none !important; }
+
+  @media (max-width: 1000px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .grid2 { grid-template-columns: 1fr; }
+    .formgrid { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="topline">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 30 30" fill="none">
+        <rect x="1" y="1" width="28" height="28" rx="8" style="fill:var(--accent)"/>
+        <path d="M8 19.5V13M12.5 19.5V9.5M17 19.5V15M21.5 19.5V11" stroke="#F6F5F1" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>Token Ledger</h1>
+        <small>本机 AI 工具 token 账本 · 数据不出本机</small>
+      </div>
+    </div>
+    <button class="btn iconbtn" id="themeBtn" title="切换深色 / 浅色模式" aria-label="切换深色 / 浅色模式"><span class="ic-moon">☾</span><span class="ic-sun">☀</span></button>
+    <span class="pill" id="daemonPill" title=""><span class="dot" id="daemonDot"></span><span id="daemonText">检测中…</span></span>
+    <select id="monthSel" title="统计月份"></select>
+    <button class="btn primary" id="syncBtn">立即同步</button>
+  </div>
+  <nav>
+    <button data-tab="overview" class="active">总览</button>
+    <button data-tab="events">明细</button>
+    <button data-tab="prices">价格表</button>
+    <button data-tab="models">模型深度</button>
+  </nav>
+</header>
+
+<main>
+  <div class="alerts" id="alerts"></div>
+
+  <!-- ============ 总览 ============ -->
+  <section id="tab-overview">
+    <div class="kpis">
+      <div class="card kpi">
+        <div class="label"><span>本月总 token</span><span id="kTokEvents"></span></div>
+        <div class="value num" id="kTokens">–</div>
+        <div class="splitbar" id="kSplit"></div>
+        <div class="legend" id="kLegend"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>费用（折 CNY）</span><span id="kFx"></span></div>
+        <div class="value num" id="kCost">–</div>
+        <div class="sub" id="kCostSub"></div>
+        <div class="sub" id="kSubs"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>缓存命中率</span></div>
+        <div class="value num" id="kHit">–</div>
+        <div class="sub" id="kHitSub"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>活跃度</span></div>
+        <div class="value num" id="kActive">–</div>
+        <div class="sub" id="kActiveSub"></div>
+      </div>
+    </div>
+
+    <div class="card trendcard">
+      <div class="card-h">
+        <h2>每日消耗</h2><span class="sub" id="trendSub">按 token 类型堆叠</span>
+        <div class="chips" id="trendMode">
+          <button class="chip active" data-m="token">token</button>
+          <button class="chip" data-m="cost">费用¥</button>
+        </div>
+        <div class="chips" id="trendChips"></div>
+      </div>
+      <div class="card-b chartwrap" id="trendWrap"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-h"><h2>分工具</h2><span class="sub">采集状态与用量</span></div>
+        <div class="card-b" id="toolList"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>Top 模型</h2><span class="sub">按 token 排序</span></div>
+        <div class="card-b" style="padding-top:4px">
+          <table>
+            <thead><tr><th>模型</th><th>工具</th><th class="r">token</th><th class="r">费用¥</th><th>计价</th></tr></thead>
+            <tbody id="modelRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-h"><h2>高消耗会话</h2><span class="sub">本月 Top 8</span></div>
+        <div class="card-b" style="padding-top:4px">
+          <table>
+            <thead><tr><th>会话</th><th>项目</th><th class="r">token</th><th class="r">费用/credit</th></tr></thead>
+            <tbody id="sessionRows"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>待计价模型</h2><span class="sub">token 已统计，费用未计入</span></div>
+        <div class="card-b" style="padding-top:4px" id="unpricedBox"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 明细 ============ -->
+  <section id="tab-events" class="hidden">
+    <div class="card">
+      <div class="card-h"><h2>事件明细</h2><span class="sub" id="evCount"></span>
+        <div class="chips"><button class="btn" id="evExport">导出 CSV</button></div>
+      </div>
+      <div class="card-b">
+        <div class="filters">
+          <label>工具 <select id="fProvider"><option value="">全部</option></select></label>
+          <label>模型 <select id="fModel"><option value="">全部</option></select></label>
+          <label>日期 <input type="text" id="fDay" placeholder="YYYY-MM-DD 或 YYYY-MM" style="width:150px"></label>
+          <button class="btn" id="fApply">筛选</button>
+          <button class="btn" id="fReset">重置</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr>
+              <th>时间</th><th>工具</th><th>模型</th>
+              <th class="r">新输入</th><th class="r">输出</th><th class="r">缓存读</th><th class="r">缓存写</th>
+              <th class="r">总 token</th><th class="r">费用¥</th><th>计价</th>
+            </tr></thead>
+            <tbody id="evRows"></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <button class="btn" id="evPrev">上一页</button>
+          <span id="evPage"></span>
+          <button class="btn" id="evNext">下一页</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 价格表 ============ -->
+  <section id="tab-prices" class="hidden">
+    <div class="card">
+      <div class="card-h"><h2>全局设置</h2><span class="sub">汇率为手动设定的固定值，不接外部接口</span></div>
+      <div class="card-b">
+        <div class="formgrid">
+          <div class="field"><label>USD → CNY 汇率</label><input type="number" step="0.01" id="setFx"></div>
+          <div class="field"><label>汇率设定日期</label><input type="text" id="setFxDate" disabled></div>
+          <div class="field"><label class="oneline">WorkBuddy credit → CNY 系数<span class="info" tabindex="0" data-tip="WorkBuddy（腾讯 CodeBuddy 系）按 credit 真实计费。默认系数 0.048 来自官方加量包面值 10,000 credits=¥480（codebuddy.cn/pricing）；不同 pack 折合 0.046–0.049/credit，可按你的实际购买价修改。留空 = 不折算，credit 单独展示。">!</span></label><input type="number" step="0.0001" id="setCredit" placeholder="留空 = 不折算"></div>
+          <div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="setSave" style="width:100%">保存设置并重算</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-h"><h2>订阅固定成本</h2><span class="sub">订阅制模型无按量单价，月费单独列示</span>
+        <div class="chips"><button class="btn primary" id="addSubBtn">＋ 添加订阅</button></div>
+      </div>
+      <div class="card-b" style="padding-top:4px">
+        <table>
+          <thead><tr><th>名称</th><th class="r">月费¥</th><th>期间</th><th>备注</th><th></th></tr></thead>
+          <tbody id="subRows"></tbody>
+        </table>
+        <div class="hint">如：火山方舟 Coding Plan（OpenClaw ark-code-latest）、百炼 Token Plan（qwen4-max-preview）。月费不计入 token 估算合计，在总览费用卡单独列示。</div>
+        <div class="formgrid hidden" id="subForm" style="margin-top:12px">
+          <div class="field"><label>名称</label><input id="sName" placeholder="火山方舟 Coding Plan"></div>
+          <div class="field"><label>月费 ¥</label><input type="number" step="0.01" id="sMonthly"></div>
+          <div class="field"><label>起始月 YYYY-MM</label><input id="sFrom" placeholder="2026-11"></div>
+          <div class="field"><label>结束月（留空=持续）</label><input id="sTo" placeholder=""></div>
+          <div class="field"><label>覆盖工具 provider id（逗号分隔，留空=不关联）</label><input id="sCovers" placeholder="workbuddy"></div>
+          <div class="field"><label>月含额 credits（留空=无配额概念）</label><input type="number" step="1" id="sIncluded" placeholder="9000"></div>
+          <div class="field full"><label>备注</label><input id="sNote" placeholder="高级版月付¥199，含 9,000 credits/月；超额按加量包折算参考"></div>
+          <div class="field full" style="display:flex;gap:10px">
+            <button class="btn primary" id="sSave">保存订阅</button>
+            <button class="btn" id="sCancel">取消</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-h"><h2>生效价格表</h2><span class="sub">单位：每 100 万 token · 历史事件按事件日匹配版本</span>
+        <div class="chips">
+          <button class="btn" id="repriceBtn">重算历史费用</button>
+          <button class="btn primary" id="addPriceBtn">＋ 添加价格</button>
+        </div>
+      </div>
+      <div class="card-b" style="padding-top:4px;overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>匹配正则</th><th>币种</th><th class="r">输入</th><th class="r">输出</th>
+            <th class="r">缓存读</th><th class="r">缓存写</th><th>生效日</th><th>可信度</th><th>来源</th><th></th>
+          </tr></thead>
+          <tbody id="priceRows"></tbody>
+        </table>
+        <div class="hint">缓存写留空 = 按输入价保守估算（该事件会标记为估算）。「自定义」条目覆盖同 id 内置条目；保存后自动全量重算。</div>
+      </div>
+    </div>
+
+    <div class="card hidden" style="margin-top:14px" id="priceFormCard">
+      <div class="card-h"><h2 id="priceFormTitle">添加价格</h2></div>
+      <div class="card-b">
+        <div class="formgrid">
+          <div class="field"><label>ID（唯一，同 id 覆盖内置）</label><input id="pId" placeholder="如 glm-5.3-contract"></div>
+          <div class="field"><label>模型匹配正则（不区分大小写）</label><input id="pMatch" placeholder="^glm-5\.3"></div>
+          <div class="field"><label>币种</label><select id="pCurrency"><option>CNY</option><option>USD</option></select></div>
+          <div class="field"><label>可信度</label><select id="pConf"><option value="contract">contract 协议价</option><option value="official">official 官方价</option><option value="placeholder">placeholder 占位</option></select></div>
+          <div class="field"><label>输入价 / 1M</label><input type="number" step="0.0001" id="pInput"></div>
+          <div class="field"><label>输出价 / 1M</label><input type="number" step="0.0001" id="pOutput"></div>
+          <div class="field"><label>缓存读价 / 1M（留空=输入价）</label><input type="number" step="0.0001" id="pCacheRead"></div>
+          <div class="field"><label>缓存写价 / 1M（留空=输入价估算）</label><input type="number" step="0.0001" id="pCacheWrite"></div>
+          <div class="field"><label>生效日 YYYY-MM-DD</label><input id="pFrom" placeholder="2026-11-24"></div>
+          <div class="field"><label>失效日（留空=长期）</label><input id="pTo" placeholder=""></div>
+          <div class="field full"><label>来源（官方页 URL / 协议记录）</label><input id="pSource" placeholder="价格依据，必填便于追溯"></div>
+          <div class="field full"><label>备注</label><input id="pNote" placeholder="如：缓存写单价未公开"></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px">
+          <button class="btn primary" id="pSave">保存并重算全部历史</button>
+          <button class="btn" id="pCancel">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-h"><h2>未计价模型</h2><span class="sub">点击「补价格」快速创建条目</span></div>
+      <div class="card-b" style="padding-top:4px" id="unpricedPrices"></div>
+    </div>
+  </section>
+
+  <!-- ============ 模型深度 ============ -->
+  <section id="tab-models" class="hidden">
+    <div class="filters">
+      <label>模型 <select id="modelSel"></select></label>
+      <span class="sub" id="mMeta" style="font-size:12px;color:var(--faint)"></span>
+    </div>
+    <div class="kpis">
+      <div class="card kpi">
+        <div class="label"><span>总 token</span><span id="mEvents"></span></div>
+        <div class="value num" id="mTokens">–</div>
+        <div class="splitbar" id="mSplit"></div>
+        <div class="legend" id="mLegend"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>缓存命中率</span></div>
+        <div class="value num" id="mHit">–</div>
+        <div class="sub" id="mHitSub"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>thinking 占比</span></div>
+        <div class="value num" id="mThink">–</div>
+        <div class="sub" id="mThinkSub"></div>
+      </div>
+      <div class="card kpi">
+        <div class="label"><span>费用（折 CNY）</span></div>
+        <div class="value num" id="mCost">–</div>
+        <div class="sub" id="mCostSub"></div>
+      </div>
+    </div>
+    <div class="card trendcard">
+      <div class="card-h"><h2>缓存命中率趋势</h2><span class="sub">cache_read / (新输入 + cache_read)</span></div>
+      <div class="card-b chartwrap" id="mHitWrap"></div>
+    </div>
+    <div class="card trendcard">
+      <div class="card-h"><h2>每日消耗</h2><span class="sub">按 token 类型堆叠</span></div>
+      <div class="card-b chartwrap" id="mTrendWrap"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-h"><h2>会话成本排行</h2><span class="sub">该模型 Top 10</span></div>
+      <div class="card-b" style="padding-top:4px">
+        <table>
+          <thead><tr><th>会话</th><th>项目</th><th class="r">请求</th><th class="r">token</th><th class="r">费用/credit</th></tr></thead>
+          <tbody id="mSessionRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer id="foot"></footer>
+<div id="drawerWrap">
+  <div id="drawerBack"></div>
+  <div id="drawer">
+    <button id="drawerClose" aria-label="关闭">×</button>
+    <div id="drawerBody"></div>
+  </div>
+</div>
+<div id="tip"></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// 色板从 CSS 变量读，深浅主题共用一套渲染逻辑
+function palette() {
+  const cs = getComputedStyle(document.documentElement);
+  const get = (k) => cs.getPropertyValue(k).trim();
+  return { input_fresh: get('--c-fresh'), cache_read: get('--c-cacheread'), cache_write: get('--c-cachewrite'), output: get('--c-output') };
+}
+const LABELS = { input_fresh:'新输入', cache_read:'缓存读', cache_write:'缓存写', output:'输出' };
+const CONF_LABEL = { contract:'协议价', official:'官方价', placeholder:'占位估算', credit:'配额内', reference:'等价参考', covered:'订阅已覆盖', unpriced:'待确认' };
+const PROVIDER_LABEL = { 'claude-code':'Claude Code', workbuddy:'WorkBuddy', openclaw:'OpenClaw', 'minimax-code':'MiniMax Code', zcode:'ZCode', 'kimi-code':'Kimi Code', 'codex-cli':'Codex CLI', trae:'Trae', doubao:'豆包' };
+const plabel = (p) => PROVIDER_LABEL[p] || p;
+
+const state = {
+  tab: 'overview', month: '', summary: null, prices: null,
+  trendFilter: '', trendMode: 'token',
+  ev: { provider:'', model:'', day:'', offset:0, limit:50, total:0 },
+  userEntries: [],
+};
+
+function fmtTok(n) {
+  n = Number(n || 0);
+  if (n >= 1e8) return (n / 1e8).toFixed(2) + ' 亿';
+  if (n >= 1e4) return (n / 1e4).toFixed(1) + ' 万';
+  return n.toLocaleString('en-US');
+}
+function fmtMoney(n) {
+  if (n == null) return '–';
+  return '¥' + Number(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtInt(n) { return Number(n || 0).toLocaleString('en-US'); }
+function ago(ts) {
+  if (!ts) return '从未';
+  const d = Date.now() - Number(ts);
+  if (d < 60e3) return '刚刚';
+  if (d < 3600e3) return Math.floor(d / 60e3) + ' 分钟前';
+  if (d < 86400e3) return Math.floor(d / 3600e3) + ' 小时前';
+  return Math.floor(d / 86400e3) + ' 天前';
+}
+function confBadge(c) {
+  const k = c || 'unpriced';
+  return `<span class="badge b-${esc(k)}">${esc(CONF_LABEL[k] || k)}</span>`;
+}
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.style.display = 'none'; }, 3200);
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ================= 总览 ================= */
+async function loadSummary() {
+  const q = state.month ? ('?month=' + encodeURIComponent(state.month)) : '';
+  const s = await api('/api/summary' + q);
+  state.summary = s;
+  if (!state.month) state.month = s.month;
+  renderMonthSel(s);
+  renderDaemon(s.daemon);
+  renderAlerts(s);
+  renderKpis(s);
+  renderTrend(s);
+  renderTools(s);
+  renderModels(s);
+  renderSessions(s);
+  renderUnpricedOverview(s);
+  $('foot').textContent = `数据库：${s.dbPath} · 全部数据仅保存在本机 · 页面生成于 ${new Date(s.generatedAt).toLocaleString('zh-CN', { hour12: false })}`;
+}
+
+function renderMonthSel(s) {
+  const sel = $('monthSel');
+  const months = (s.months || []).map((m) => m.month);
+  if (!months.includes(s.month)) months.unshift(s.month);
+  sel.innerHTML = months.map((m) => `<option value="${esc(m)}"${m === s.month ? ' selected' : ''}>${esc(m)}</option>`).join('');
+}
+
+function renderDaemon(d) {
+  const dot = $('daemonDot'), txt = $('daemonText'), pill = $('daemonPill');
+  if (d && d.running) {
+    dot.className = 'dot ok'; txt.textContent = '守护进程运行中';
+    pill.title = d.lastLine || '';
+  } else {
+    dot.className = 'dot bad'; txt.textContent = '守护进程未运行';
+    pill.title = '后台增量同步已停止，可点「立即同步」手动采集';
+  }
+}
+
+function renderAlerts(s) {
+  const box = $('alerts');
+  const items = [];
+  const un = (s.unpriced || []).reduce((a, r) => a + Number(r.events || 0), 0);
+  if (un > 0) {
+    items.push(`<div class="alert warn">⚠ 有 <b>${fmtInt(un)}</b> 条事件（${(s.unpriced || []).length} 个模型）尚未计价，费用合计不含这部分。<a data-goto="prices">去补价格 →</a></div>`);
+  }
+  if (!s.daemon || !s.daemon.running) {
+    items.push(`<div class="alert bad">● 后台守护进程未运行，新用量不会自动入库。可点右上角「立即同步」，或运行 <code>node src/index.mjs autostart on</code> 恢复自启。</div>`);
+  }
+  if (s.settings && s.settings.creditToCny == null && Number(s.cost && s.cost.credit) > 0) {
+    items.push(`<div class="alert warn">◈ WorkBuddy 以 credit 真实计费（本月 ${Number(s.cost.credit).toFixed(2)}），单位待确认，未折算进 ¥ 合计。<a data-goto="prices">设置折算系数 →</a></div>`);
+  }
+  const ls = s.lastSync;
+  if (ls) {
+    const errs = (ls.results || []).filter((r) => r.error);
+    if (errs.length) {
+      items.push(`<div class="alert bad">✕ 上次同步有 ${errs.length} 个工具解析失败：${errs.map((r) => esc(r.name) + '（' + esc(String(r.error).slice(0, 60)) + '）').join('；')}</div>`);
+    }
+    const missing = (ls.results || []).reduce((a, r) => a + Number(r.stats && r.stats.missing || 0), 0);
+    if (missing > 0) {
+      items.push(`<div class="alert warn">⚠ 检测到 ${missing} 个日志归档已被工具清理（多为 OpenClaw），存在漏采风险；已入库数据不受影响。提高同步频率可缓解：<code>daemon --interval 5</code></div>`);
+    }
+    if (s.daemon && s.daemon.running && Date.now() - Number(ls.ts) > 45 * 60e3) {
+      items.push(`<div class="alert warn">⚠ 同步报告已过期（${ago(ls.ts)}），守护进程可能卡死，建议重启或点「立即同步」。</div>`);
+    }
+  }
+  box.innerHTML = items.join('');
+  box.querySelectorAll('[data-goto]').forEach((a) => a.addEventListener('click', () => switchTab(a.dataset.goto)));
+}
+
+function renderKpis(s) {
+  const COLORS = palette();
+  const t = s.totals || {};
+  $('kTokens').textContent = fmtTok(t.tokens);
+  $('kTokEvents').textContent = fmtInt(t.events) + ' 次请求';
+  const parts = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const total = Number(t.tokens) || 1;
+  $('kSplit').innerHTML = parts.map((k) =>
+    `<i style="width:${(Number(t[k] || 0) / total * 100).toFixed(2)}%;background:${COLORS[k]}" title="${LABELS[k]}"></i>`).join('');
+  $('kLegend').innerHTML = parts.map((k) =>
+    `<span><i class="sw" style="background:${COLORS[k]}"></i>${LABELS[k]} ${fmtTok(t[k])}</span>`).join('');
+
+  const c = s.cost || { exactCny: 0, estimatedCny: 0 };
+  const fx = s.settings ? s.settings.fxUsdToCny : 7.1;
+  $('kFx').textContent = '汇率 ' + fx;
+  $('kCost').innerHTML = fmtMoney(c.exactCny + c.estimatedCny);
+  $('kCostSub').innerHTML = `精确 <b>${fmtMoney(c.exactCny)}</b> · 估算 <b>${fmtMoney(c.estimatedCny)}</b>` +
+    (c.unpricedEvents ? ` · <span style="color:var(--bad-ink)">待确认 ${fmtInt(c.unpricedEvents)} 条</span>` : '');
+  const subsActive = s.subscriptionActive || [];
+  $('kSubs').innerHTML = Number(s.subscriptionMonthlyCny) > 0
+    ? `订阅固定成本 <b class="num">${fmtMoney(s.subscriptionMonthlyCny)}</b>/月<span class="info" tabindex="0" data-tip="${esc(subsActive.map((x) => x.name + ' ' + fmtMoney(x.monthlyCny) + '/月').join('；') + '。订阅制模型无按量单价，月费属固定成本，不含在上方 token 估算合计内；明细与编辑见价格表页。')}">!</span>`
+    : '';
+
+  const hit = Number(t.cache_hit || 0);
+  $('kHit').innerHTML = (hit * 100).toFixed(1) + '<small> %</small>';
+  $('kHitSub').innerHTML = `缓存读 <b>${fmtTok(t.cache_read)}</b> / 总输入 ${fmtTok(Number(t.input_fresh) + Number(t.cache_read))}`;
+
+  $('kActive').innerHTML = fmtInt(t.active_days) + '<small> 天</small>';
+  $('kActiveSub').innerHTML = `${fmtInt(t.sessions)} 个会话 · ${fmtInt(t.models)} 个模型`;
+}
+
+function renderTrend(s) {
+  const P = palette();
+  const costMode = state.trendMode === 'cost';
+  const KEYS = costMode ? ['exactCny', 'estimatedCny'] : ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const COLORS = costMode
+    ? { exactCny: P.output, estimatedCny: P.cache_write }
+    : P;
+  const LABEL = costMode ? { exactCny: '精确', estimatedCny: '估算' } : LABELS;
+  const fmtVal = costMode ? fmtMoney : fmtTok;
+  const sumDay = (d) => KEYS.reduce((a, k) => a + Number(d[k] || 0), 0);
+
+  $('trendSub').textContent = costMode ? '按精确 / 估算费用堆叠（折 CNY）' : '按 token 类型堆叠';
+  $('trendMode').querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.m === state.trendMode));
+  const chips = $('trendChips');
+  chips.style.display = costMode ? 'none' : 'flex';
+  const providers = [...new Set((s.series || []).map((r) => r.provider))];
+  chips.innerHTML = [`<button class="chip${state.trendFilter === '' ? ' active' : ''}" data-p="">全部</button>`]
+    .concat(providers.map((p) =>
+      `<button class="chip${state.trendFilter === p ? ' active' : ''}" data-p="${esc(p)}">${esc(plabel(p))}</button>`)).join('');
+  chips.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+    state.trendFilter = b.dataset.p;
+    renderTrend(s);
+  }));
+
+  const days = s.days || [];
+  const zero = () => Object.fromEntries(KEYS.map((k) => [k, 0]));
+  const byDay = new Map(days.map((d) => [d, zero()]));
+  const src = costMode ? (s.costSeries || []) : (s.series || []);
+  for (const r of src) {
+    if (!costMode && state.trendFilter && r.provider !== state.trendFilter) continue;
+    const d = byDay.get(r.day);
+    if (!d) continue;
+    for (const k of KEYS) d[k] += Number(r[k] || 0);
+  }
+  const W = 1200, H = 240, padL = 56, padR = 8, padT = 12, padB = 26;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const max = Math.max(costMode ? 0.01 : 1, ...[...byDay.values()].map(sumDay));
+  const niceMax = niceCeil(max);
+  const n = days.length || 1;
+  const bw = Math.min(34, iw / n * 0.62);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + ih - ih * g / 4;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="gl" stroke-width="1"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" class="ax">${fmtVal(niceMax * g / 4)}</text>`;
+  }
+  days.forEach((day, i) => {
+    const d = byDay.get(day);
+    const cx = padL + iw * (i + 0.5) / n;
+    let y = padT + ih;
+    for (const k of [...KEYS].reverse()) {
+      const h = ih * d[k] / niceMax;
+      if (h > 0) {
+        svg += `<rect x="${cx - bw / 2}" y="${y - h}" width="${bw}" height="${h}" fill="${COLORS[k]}" data-day="${day}" rx="1.5"/>`;
+        y -= h;
+      }
+    }
+    if (sumDay(d) === 0) {
+      svg += `<rect x="${cx - bw / 2}" y="${padT + ih - 2}" width="${bw}" height="2" class="emptybar" data-day="${day}"/>`;
+    }
+    if (n <= 16 || i % 2 === 0 || i === n - 1) {
+      svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" class="ax">${day.slice(8)}</text>`;
+    }
+  });
+  svg += '</svg>';
+  $('trendWrap').innerHTML = svg;
+  $('trendWrap').querySelectorAll('rect[data-day]').forEach((r) => {
+    r.addEventListener('mousemove', (ev) => {
+      const day = r.dataset.day;
+      const d = byDay.get(day);
+      const rows = KEYS.map((k) =>
+        `<div><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${COLORS[k]};margin-right:6px"></span>${LABEL[k]}：<b>${fmtVal(d[k])}</b></div>`).join('');
+      showTip(ev, `<b>${day}</b>${rows}<div>合计：<b>${fmtVal(sumDay(d))}</b></div>`);
+    });
+    r.addEventListener('mouseleave', hideTip);
+  });
+}
+
+function niceCeil(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p;
+  return 10 * p;
+}
+function showTip(ev, html) {
+  const t = $('tip');
+  t.innerHTML = html; t.style.display = 'block';
+  const x = Math.min(ev.clientX + 14, window.innerWidth - 280);
+  t.style.left = x + 'px';
+  t.style.top = (ev.clientY + 14) + 'px';
+}
+function hideTip() { $('tip').style.display = 'none'; }
+
+const SCOPE_ORDER = ['claude-code', 'workbuddy', 'openclaw', 'minimax-code', 'zcode'];
+const OUT_OF_SCOPE = [
+  { id: 'trae', name: 'Trae', note: '暂不做 · DB 加密' },
+  { id: 'doubao', name: '豆包', note: '排除 · 无本地 token 日志' },
+  { id: 'zhipu', name: '智谱清言', note: '排除 · 无本地 token 日志' },
+];
+
+function renderTools(s) {
+  const byProvider = new Map((s.providers || []).map((p) => [p.provider, p]));
+  const adapters = s.adapters || [];
+  const rows = [];
+
+  const dataRow = (p, extraTag) => {
+    const c = (s.cost && s.cost.byProvider && s.cost.byProvider[p.provider]) || {};
+    const costCny = Number(c.exactCny || 0) + Number(c.estimatedCny || 0);
+    const hasCredit = Number(p.credit || 0) > 0;
+    const covered = (s.subscriptionActive || []).some((x) => (x.covers || []).includes(p.provider));
+    const small = covered && hasCredit
+      ? `credit ${fmtInt(p.credit)}（配额）· 参考 ${fmtMoney(costCny)}`
+      : hasCredit && !(s.settings && s.settings.creditToCny != null)
+        ? 'credit ' + Number(p.credit).toFixed(2)
+        : fmtMoney(costCny) + (covered ? '（订阅内等价参考）' : '') + (c.unpricedEvents ? ' · 待确认 ' + fmtInt(c.unpricedEvents) : '');
+    return `<div class="toolrow">
+      <span class="dot ok"></span>
+      <div><div class="tname">${esc(plabel(p.provider))}${extraTag || ''}</div><div class="tstat">${fmtInt(p.events)} 次请求</div></div>
+      <div class="tnums">
+        <div class="big num">${fmtTok(p.tokens)}</div>
+        <div class="small num">${small}</div>
+      </div>
+    </div>`;
+  };
+  const statusRow = (a, state) => {
+    const dot = state === 'nodata' ? 'warn' : '';
+    const txt = state === 'nodata' ? '已检测到日志，暂无入库' : '未安装 / 未检测到';
+    return `<div class="toolrow muted">
+      <span class="dot ${dot}"></span>
+      <div><div class="tname">${esc(a.name)}</div><div class="tstat">${txt}</div></div>
+      <div class="tnums"><div class="small num" title="${esc(a.detail)}">–</div></div>
+    </div>`;
+  };
+
+  const ordered = [...adapters].sort((a, b) => {
+    const ia = SCOPE_ORDER.indexOf(a.id), ib = SCOPE_ORDER.indexOf(b.id);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  for (const a of ordered) {
+    const p = byProvider.get(a.id);
+    const inScope = SCOPE_ORDER.includes(a.id);
+    const tag = inScope ? '' : '<span class="tag">范围外</span>';
+    if (p && Number(p.events) > 0) rows.push(dataRow(p, tag));
+    else if (a.found) rows.push(statusRow(a, 'nodata'));
+    else if (inScope) rows.push(statusRow(a, 'missing'));
+  }
+  for (const o of OUT_OF_SCOPE) {
+    rows.push(`<div class="toolrow muted">
+      <span class="dot"></span>
+      <div><div class="tname">${esc(o.name)}</div><div class="tstat">${esc(o.note)}</div></div>
+      <div class="tnums"><div class="small num">–</div></div>
+    </div>`);
+  }
+  $('toolList').innerHTML = rows.join('') || '<div class="empty">暂无数据</div>';
+}
+
+function renderModels(s) {
+  const fx = s.settings ? s.settings.fxUsdToCny : 7.1;
+  $('modelRows').innerHTML = (s.models || []).slice(0, 12).map((m) => {
+    const cny = Number(m.cost_cny || 0) + Number(m.cost_usd || 0) * fx;
+    const conf = Number(m.unpriced) === Number(m.events) ? 'unpriced'
+      : Number(m.credit) > 0 && cny === 0 ? 'credit' : null;
+    return `<tr>
+      <td title="${esc(m.model)}">${esc(m.model)}</td>
+      <td>${esc(plabel(m.provider))}</td>
+      <td class="r num">${fmtTok(m.tokens)}</td>
+      <td class="r num">${conf === 'credit' ? 'credit ' + Number(m.credit).toFixed(1) : cny > 0 ? fmtMoney(cny) : '–'}</td>
+      <td>${conf ? confBadge(conf) : confBadge(m.unpriced > 0 ? 'placeholder' : 'contract')}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">暂无数据</td></tr>';
+}
+
+function renderSessions(s) {
+  const fx = s.settings ? s.settings.fxUsdToCny : 7.1;
+  $('sessionRows').innerHTML = (s.sessions || []).map((r) => {
+    const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    const proj = (r.project_path || '').split(/[\\/]/).filter(Boolean).pop() || '–';
+    return `<tr class="clickable" data-session="${esc(r.session_id)}">
+      <td title="${esc(r.session_id)}">${esc(String(r.session_id).slice(0, 8))}… <span style="color:var(--faint)">${esc(plabel(r.provider))}</span></td>
+      <td title="${esc(r.project_path)}">${esc(proj)}</td>
+      <td class="r num">${fmtTok(r.tokens)}</td>
+      <td class="r num">${Number(r.credit) > 0 && cny === 0 ? 'credit ' + Number(r.credit).toFixed(1) : fmtMoney(cny)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="4" class="empty">暂无会话</td></tr>';
+  $('sessionRows').querySelectorAll('[data-session]').forEach((tr) =>
+    tr.addEventListener('click', () => openSession(tr.dataset.session)));
+}
+
+/* ================= 会话抽屉 ================= */
+async function openSession(id) {
+  $('drawerWrap').classList.add('open');
+  $('drawerBody').innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const d = await api('/api/session?id=' + encodeURIComponent(id));
+    const fx = state.summary && state.summary.settings ? state.summary.settings.fxUsdToCny : 7.1;
+    const rows = d.rows.map((r) => {
+      const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+      return `<tr>
+        <td class="num">${esc(r.day)}</td>
+        <td title="${esc(r.model)}">${esc(r.model)}</td>
+        <td class="r num">${fmtInt(r.events)}</td>
+        <td class="r num">${fmtTok(r.tokens)}</td>
+        <td class="r num">${Number(r.credit) > 0 && cny === 0 ? 'credit ' + Number(r.credit).toFixed(1) : fmtMoney(cny)}</td>
+      </tr>`;
+    }).join('');
+    $('drawerBody').innerHTML = `
+      <h3>${esc(d.id)}</h3>
+      <div class="dsub">${esc(plabel(d.provider))} · ${esc(d.project || '无项目路径')}</div>
+      <div class="dtotals">
+        <div><b class="num">${fmtTok(d.totals.tokens)}</b>总 token</div>
+        <div><b class="num">${fmtInt(d.totals.events)}</b>请求</div>
+        <div><b class="num">${Number(d.totals.credit) > 0 ? d.totals.credit.toFixed(1) : fmtMoney(d.totals.costCny)}</b>${Number(d.totals.credit) > 0 ? 'credit' : '费用≈¥'}</div>
+      </div>
+      <table>
+        <thead><tr><th>日期</th><th>模型</th><th class="r">请求</th><th class="r">token</th><th class="r">费用/credit</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  } catch (err) {
+    $('drawerBody').innerHTML = `<div class="empty">加载失败：${esc(err.message)}</div>`;
+  }
+}
+function closeDrawer() { $('drawerWrap').classList.remove('open'); }
+
+function renderUnpricedOverview(s) {
+  const list = s.unpriced || [];
+  if (!list.length) {
+    $('unpricedBox').innerHTML = '<div class="empty">✓ 本月所有模型均已计价</div>';
+    return;
+  }
+  $('unpricedBox').innerHTML = `<table><thead><tr><th>模型</th><th>工具</th><th class="r">事件</th><th class="r">token</th><th></th></tr></thead><tbody>` +
+    list.slice(0, 10).map((m) => `<tr>
+      <td>${esc(m.model)}</td><td>${esc(plabel(m.provider))}</td>
+      <td class="r num">${fmtInt(m.events)}</td><td class="r num">${fmtTok(m.tokens)}</td>
+      <td class="r"><button class="mini" data-addprice="${esc(m.model)}">补价格</button></td>
+    </tr>`).join('') + '</tbody></table>';
+  $('unpricedBox').querySelectorAll('[data-addprice]').forEach((b) =>
+    b.addEventListener('click', () => { switchTab('prices'); openPriceForm(null, b.dataset.addprice); }));
+}
+
+/* ================= 明细 ================= */
+async function loadEvents() {
+  const f = state.ev;
+  const q = new URLSearchParams();
+  if (f.provider) q.set('provider', f.provider);
+  if (f.model) q.set('model', f.model);
+  if (f.day) q.set('day', f.day);
+  q.set('limit', f.limit); q.set('offset', f.offset);
+  const data = await api('/api/events?' + q.toString());
+  f.total = data.total;
+  const fx = state.summary && state.summary.settings ? state.summary.settings.fxUsdToCny : 7.1;
+  $('evCount').textContent = `共 ${fmtInt(data.total)} 条`;
+  $('evRows').innerHTML = data.rows.map((r) => {
+    const cny = r.cost_cny != null ? Number(r.cost_cny) : r.cost_usd != null ? Number(r.cost_usd) * fx : null;
+    const when = new Date(r.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return `<tr>
+      <td class="num" style="white-space:nowrap">${esc(when)}</td>
+      <td>${esc(plabel(r.provider))}</td>
+      <td title="${esc(r.model_raw)}">${esc(r.model)}</td>
+      <td class="r num">${fmtInt(r.input_fresh)}</td>
+      <td class="r num">${fmtInt(r.output)}</td>
+      <td class="r num">${fmtInt(r.cache_read)}</td>
+      <td class="r num">${fmtInt(r.cache_write)}</td>
+      <td class="r num">${fmtTok(r.total_tokens)}</td>
+      <td class="r num">${cny != null ? fmtMoney(cny) : r.credit != null ? 'credit ' + Number(r.credit).toFixed(2) : '–'}</td>
+      <td>${confBadge(r.price_confidence)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="10" class="empty">没有匹配的事件</td></tr>';
+  const page = Math.floor(f.offset / f.limit) + 1;
+  const pages = Math.max(1, Math.ceil(f.total / f.limit));
+  $('evPage').textContent = `第 ${page} / ${pages} 页`;
+  $('evPrev').disabled = f.offset <= 0;
+  $('evNext').disabled = f.offset + f.limit >= f.total;
+}
+
+function fillEventFilters() {
+  const s = state.summary;
+  if (!s) return;
+  const providers = [...new Set((s.providers || []).map((p) => p.provider))];
+  $('fProvider').innerHTML = '<option value="">全部</option>' + providers.map((p) =>
+    `<option value="${esc(p)}"${state.ev.provider === p ? ' selected' : ''}>${esc(plabel(p))}</option>`).join('');
+  const models = [...new Set((s.models || []).map((m) => m.model))];
+  $('fModel').innerHTML = '<option value="">全部</option>' + models.map((m) =>
+    `<option value="${esc(m)}"${state.ev.model === m ? ' selected' : ''}>${esc(m)}</option>`).join('');
+  $('fDay').value = state.ev.day;
+}
+
+/* ================= 价格表 ================= */
+async function loadPrices() {
+  const p = await api('/api/prices');
+  state.prices = p;
+  state.userEntries = JSON.parse(JSON.stringify(p.user || []));
+  $('setFx').value = p.settings.fxUsdToCny;
+  $('setFxDate').value = p.settings.fxDate || '';
+  $('setCredit').value = p.settings.creditToCny == null ? '' : p.settings.creditToCny;
+  renderPriceTable(p);
+  renderUnpricedPrices(p);
+  renderSubs(p);
+}
+
+function renderSubs(p) {
+  const subs = p.settings.subscriptions || [];
+  $('subRows').innerHTML = subs.map((s) => `<tr>
+    <td>${esc(s.name)}${(s.covers || []).length ? `<div class="tstat">覆盖 ${esc(s.covers.join(', '))}${s.includedCredits != null ? ' · 含额 ' + fmtInt(s.includedCredits) + ' credits/月' : ''}</div>` : ''}</td>
+    <td class="r num">${fmtMoney(s.monthlyCny)}</td>
+    <td class="num">${esc(s.from)} → ${esc(s.to || '持续')}</td>
+    <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.note)}">${esc(s.note || '–')}</td>
+    <td class="r"><button class="mini danger" data-delsub="${esc(s.id)}">删除</button></td>
+  </tr>`).join('') || '<tr><td colspan="5" class="empty">暂无订阅记录（订阅制模型的月费记在这里）</td></tr>';
+  $('subRows').querySelectorAll('[data-delsub]').forEach((b) => b.addEventListener('click', async () => {
+    const next = (state.prices.settings.subscriptions || []).filter((x) => x.id !== b.dataset.delsub);
+    await saveSubs(next);
+  }));
+}
+
+async function saveSubs(next) {
+  try {
+    await api('/api/prices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { subscriptions: next } }),
+    });
+    toast('订阅已保存');
+    $('subForm').classList.add('hidden');
+    await loadPrices();
+    await loadSummary();
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  }
+}
+
+function renderPriceTable(p) {
+  const userIds = new Set((p.user || []).map((e) => e.id));
+  const rows = (p.effective || []).map((e) => {
+    const isUser = userIds.has(e.id);
+    return `<tr>
+      <td title="${esc(e.id)}"><code>${esc(e.match)}</code></td>
+      <td>${esc(e.currency)}</td>
+      <td class="r num">${e.input}</td>
+      <td class="r num">${e.output}</td>
+      <td class="r num">${e.cacheRead == null ? '–' : e.cacheRead}</td>
+      <td class="r num">${e.cacheWrite == null ? '≈输入' : e.cacheWrite}</td>
+      <td class="num">${esc(e.effectiveFrom)}${e.effectiveTo ? ' → ' + esc(e.effectiveTo) : ''}</td>
+      <td>${confBadge(e.confidence)} ${isUser ? '<span class="badge b-builtin">自定义</span>' : '<span class="badge b-builtin">内置</span>'}</td>
+      <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.source)}${e.note ? ' · ' + esc(e.note) : ''}">${esc(e.source || '–')}</td>
+      <td><div class="rowbtns">
+        <button class="mini" data-edit="${esc(e.id)}">编辑</button>
+        ${isUser ? `<button class="mini danger" data-del="${esc(e.id)}">删除</button>` : ''}
+      </div></td>
+    </tr>`;
+  });
+  $('priceRows').innerHTML = rows.join('') || '<tr><td colspan="10" class="empty">价格表为空</td></tr>';
+  $('priceRows').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+    const e = (p.effective || []).find((x) => x.id === b.dataset.edit);
+    openPriceForm(e);
+  }));
+  $('priceRows').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    state.userEntries = state.userEntries.filter((x) => x.id !== b.dataset.del);
+    await savePrices();
+  }));
+}
+
+function renderUnpricedPrices(p) {
+  const list = (p.models || []).filter((m) => Number(m.unpriced) > 0);
+  if (!list.length) {
+    $('unpricedPrices').innerHTML = '<div class="empty">✓ 所有已采集模型均有价格</div>';
+    return;
+  }
+  $('unpricedPrices').innerHTML = `<table><thead><tr><th>模型</th><th>工具</th><th class="r">未计价事件</th><th class="r">总 token</th><th></th></tr></thead><tbody>` +
+    list.map((m) => `<tr>
+      <td>${esc(m.model)}</td><td>${esc(plabel(m.provider))}</td>
+      <td class="r num">${fmtInt(m.unpriced)}</td><td class="r num">${fmtTok(m.tokens)}</td>
+      <td class="r"><button class="mini" data-addprice="${esc(m.model)}">补价格</button></td>
+    </tr>`).join('') + '</tbody></table>';
+  $('unpricedPrices').querySelectorAll('[data-addprice]').forEach((b) =>
+    b.addEventListener('click', () => openPriceForm(null, b.dataset.addprice)));
+}
+
+function openPriceForm(e, prefillModel) {
+  $('priceFormCard').classList.remove('hidden');
+  $('priceFormTitle').textContent = e ? '编辑价格（保存为自定义条目）' : '添加价格';
+  const today = new Date().toISOString().slice(0, 10);
+  $('pId').value = e ? e.id : (prefillModel ? prefillModel.replace(/[^a-z0-9.]+/gi, '-') + '-price' : '');
+  $('pMatch').value = e ? e.match : (prefillModel ? '^' + prefillModel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '');
+  $('pCurrency').value = e ? e.currency : 'CNY';
+  $('pConf').value = e ? e.confidence : 'contract';
+  $('pInput').value = e ? e.input : '';
+  $('pOutput').value = e ? e.output : '';
+  $('pCacheRead').value = e && e.cacheRead != null ? e.cacheRead : '';
+  $('pCacheWrite').value = e && e.cacheWrite != null ? e.cacheWrite : '';
+  $('pFrom').value = e ? e.effectiveFrom : today;
+  $('pTo').value = e && e.effectiveTo ? e.effectiveTo : '';
+  $('pSource').value = e ? (e.source || '') : '';
+  $('pNote').value = e ? (e.note || '') : '';
+  $('priceFormCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function savePrices(extraEntry) {
+  if (extraEntry) {
+    const i = state.userEntries.findIndex((x) => x.id === extraEntry.id);
+    if (i >= 0) state.userEntries[i] = extraEntry;
+    else state.userEntries.push(extraEntry);
+  }
+  try {
+    const out = await api('/api/prices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userEntries: state.userEntries }),
+    });
+    toast(`已保存并重算 ${fmtInt(out.reprice.total)} 条（已计价 ${fmtInt(out.reprice.priced)}，待确认 ${fmtInt(out.reprice.unpriced)}）`);
+    $('priceFormCard').classList.add('hidden');
+    await loadPrices();
+    await loadSummary();
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  }
+}
+
+/* ================= 模型深度 ================= */
+async function loadModelOptions() {
+  const p = state.prices || (await api('/api/prices'));
+  state.prices = p;
+  const models = (p.models || []).map((m) => m.model);
+  if (!state.model || !models.includes(state.model)) state.model = models[0] || '';
+  $('modelSel').innerHTML = models.map((m) =>
+    `<option value="${esc(m)}"${m === state.model ? ' selected' : ''}>${esc(m)}</option>`).join('');
+}
+
+async function loadModel() {
+  if (!state.model) return;
+  const q = new URLSearchParams({ model: state.model });
+  if (state.month) q.set('month', state.month);
+  const d = await api('/api/model?' + q.toString());
+  const t = d.totals || {};
+  const P = palette();
+  const fx = d.settings ? d.settings.fxUsdToCny : 7.1;
+  $('mMeta').textContent = `${d.month} · ${fmtInt(t.sessions)} 个会话`;
+  $('mEvents').textContent = fmtInt(t.events) + ' 次请求';
+  $('mTokens').textContent = fmtTok(t.tokens);
+  const parts = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const tot = Number(t.tokens) || 1;
+  $('mSplit').innerHTML = parts.map((k) =>
+    `<i style="width:${(Number(t[k] || 0) / tot * 100).toFixed(2)}%;background:${P[k]}"></i>`).join('');
+  $('mLegend').innerHTML = parts.map((k) =>
+    `<span><i class="sw" style="background:${P[k]}"></i>${LABELS[k]} ${fmtTok(t[k])}</span>`).join('');
+  const prompt = Number(t.input_fresh) + Number(t.cache_read);
+  const hit = prompt > 0 ? Number(t.cache_read) / prompt : 0;
+  $('mHit').innerHTML = (hit * 100).toFixed(1) + '<small> %</small>';
+  $('mHitSub').innerHTML = `缓存读 <b>${fmtTok(t.cache_read)}</b> / 总输入 ${fmtTok(prompt)}`;
+  const thinkRatio = Number(t.output) > 0 ? Number(t.thinking) / Number(t.output) : 0;
+  $('mThink').innerHTML = (thinkRatio * 100).toFixed(1) + '<small> %</small>';
+  $('mThinkSub').innerHTML = `thinking <b>${fmtTok(t.thinking)}</b> / 输出 ${fmtTok(t.output)}`;
+  $('mCost').textContent = fmtMoney(d.cost.exactCny + d.cost.estimatedCny);
+  $('mCostSub').innerHTML = `精确 <b>${fmtMoney(d.cost.exactCny)}</b> · 估算 <b>${fmtMoney(d.cost.estimatedCny)}</b>` +
+    (Number(t.credit) > 0 ? ` · credit ${Number(t.credit).toFixed(1)}` : '');
+  renderModelCharts(d);
+  $('mSessionRows').innerHTML = (d.sessions || []).map((r) => {
+    const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    const proj = (r.project_path || '').split(/[\\/]/).filter(Boolean).pop() || '–';
+    return `<tr>
+      <td title="${esc(r.session_id)}">${esc(String(r.session_id).slice(0, 8))}…</td>
+      <td title="${esc(r.project_path)}">${esc(proj)}</td>
+      <td class="r num">${fmtInt(r.events)}</td>
+      <td class="r num">${fmtTok(r.tokens)}</td>
+      <td class="r num">${Number(r.credit) > 0 && cny === 0 ? 'credit ' + Number(r.credit).toFixed(1) : fmtMoney(cny)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">该模型本月暂无会话</td></tr>';
+}
+
+function renderModelCharts(d) {
+  const days = d.days || [];
+  const P = palette();
+  const W = 1200, H = 200, padL = 56, padR = 8, padT = 12, padB = 24;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const n = days.length || 1;
+  // 命中率折线（0-100%）
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + ih - ih * g / 4;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="gl" stroke-width="1"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" class="ax">${g * 25}%</text>`;
+  }
+  const pts = days.map((r, i) => [padL + iw * (i + 0.5) / n, padT + ih - ih * Number(r.hit || 0)]);
+  if (pts.length) {
+    svg += `<polyline id="hitLine" points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${P.output}" stroke-width="2"/>`;
+    pts.forEach((p, i) => {
+      svg += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${P.output}" data-i="${i}"/>`;
+    });
+  }
+  days.forEach((r, i) => {
+    if (n <= 16 || i % 2 === 0 || i === n - 1) {
+      svg += `<text x="${padL + iw * (i + 0.5) / n}" y="${H - 6}" text-anchor="middle" font-size="10" class="ax">${r.day.slice(8)}</text>`;
+    }
+  });
+  svg += '</svg>';
+  $('mHitWrap').innerHTML = svg;
+  $('mHitWrap').querySelectorAll('circle[data-i]').forEach((c) => {
+    c.addEventListener('mousemove', (ev) => {
+      const r = days[Number(c.dataset.i)];
+      showTip(ev, `<b>${r.day}</b><div>命中率：<b>${(Number(r.hit) * 100).toFixed(1)}%</b></div><div>缓存读 ${fmtTok(r.cache_read)} / 新输入 ${fmtTok(r.input_fresh)}</div>`);
+    });
+    c.addEventListener('mouseleave', hideTip);
+  });
+  // 四分堆叠柱
+  const KEYS = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const max = Math.max(1, ...days.map((r) => KEYS.reduce((a, k) => a + Number(r[k] || 0), 0)));
+  const niceMax = niceCeil(max);
+  const bw = Math.min(34, iw / n * 0.62);
+  let svg2 = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + ih - ih * g / 4;
+    svg2 += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="gl" stroke-width="1"/>`;
+    svg2 += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" class="ax">${fmtTok(niceMax * g / 4)}</text>`;
+  }
+  days.forEach((r, i) => {
+    const cx = padL + iw * (i + 0.5) / n;
+    let y = padT + ih;
+    for (const k of [...KEYS].reverse()) {
+      const h = ih * Number(r[k] || 0) / niceMax;
+      if (h > 0) {
+        svg2 += `<rect x="${cx - bw / 2}" y="${y - h}" width="${bw}" height="${h}" fill="${P[k]}" data-i="${i}" rx="1.5"/>`;
+        y -= h;
+      }
+    }
+    if (n <= 16 || i % 2 === 0 || i === n - 1) {
+      svg2 += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="10" class="ax">${r.day.slice(8)}</text>`;
+    }
+  });
+  svg2 += '</svg>';
+  $('mTrendWrap').innerHTML = svg2;
+  $('mTrendWrap').querySelectorAll('rect[data-i]').forEach((rect) => {
+    rect.addEventListener('mousemove', (ev) => {
+      const r = days[Number(rect.dataset.i)];
+      const rows = KEYS.map((k) =>
+        `<div><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${P[k]};margin-right:6px"></span>${LABELS[k]}：<b>${fmtTok(r[k])}</b></div>`).join('');
+      showTip(ev, `<b>${r.day}</b>${rows}<div>thinking：<b>${fmtTok(r.thinking)}</b></div>`);
+    });
+    rect.addEventListener('mouseleave', hideTip);
+  });
+}
+
+/* ================= 导航与事件绑定 ================= */
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  for (const t of ['overview', 'events', 'prices', 'models']) {
+    $('tab-' + t).classList.toggle('hidden', t !== tab);
+  }
+  if (tab === 'events') { fillEventFilters(); loadEvents().catch((e) => toast(e.message)); }
+  if (tab === 'prices') loadPrices().catch((e) => toast(e.message));
+  if (tab === 'models') {
+    loadModelOptions().then(() => loadModel()).catch((e) => toast(e.message));
+  }
+}
+
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+$('trendMode').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+  state.trendMode = b.dataset.m;
+  if (state.summary) renderTrend(state.summary);
+}));
+$('drawerClose').addEventListener('click', closeDrawer);
+$('drawerBack').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+$('themeBtn').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('tl-theme', next); } catch (e) { /* 隐私模式等场景忽略 */ }
+  // 图表填充色是渲染时从变量取的快照，切主题后重绘 KPI 与趋势
+  if (state.summary) { renderKpis(state.summary); renderTrend(state.summary); }
+});
+
+$('monthSel').addEventListener('change', () => {
+  state.month = $('monthSel').value;
+  state.ev.offset = 0;
+  loadSummary().catch((e) => toast(e.message));
+  if (state.tab === 'models') loadModel().catch((e) => toast(e.message));
+});
+
+$('modelSel').addEventListener('change', () => {
+  state.model = $('modelSel').value;
+  loadModel().catch((e) => toast(e.message));
+});
+
+$('syncBtn').addEventListener('click', async () => {
+  const btn = $('syncBtn');
+  btn.disabled = true; btn.textContent = '同步中…';
+  try {
+    const out = await api('/api/sync', { method: 'POST' });
+    toast(`同步完成，新增 ${fmtInt(out.insertedTotal)} 条`);
+    await loadSummary();
+    if (state.tab === 'events') await loadEvents();
+  } catch (err) {
+    toast('同步失败：' + err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '立即同步';
+  }
+});
+
+$('fApply').addEventListener('click', () => {
+  state.ev.provider = $('fProvider').value;
+  state.ev.model = $('fModel').value;
+  state.ev.day = $('fDay').value.trim();
+  state.ev.offset = 0;
+  loadEvents().catch((e) => toast(e.message));
+});
+$('fReset').addEventListener('click', () => {
+  state.ev = { ...state.ev, provider: '', model: '', day: '', offset: 0 };
+  fillEventFilters();
+  loadEvents().catch((e) => toast(e.message));
+});
+$('evPrev').addEventListener('click', () => {
+  state.ev.offset = Math.max(0, state.ev.offset - state.ev.limit);
+  loadEvents().catch((e) => toast(e.message));
+});
+$('evNext').addEventListener('click', () => {
+  state.ev.offset += state.ev.limit;
+  loadEvents().catch((e) => toast(e.message));
+});
+$('evExport').addEventListener('click', () => {
+  const f = state.ev;
+  const q = new URLSearchParams();
+  if (f.provider) q.set('provider', f.provider);
+  if (f.model) q.set('model', f.model);
+  if (f.day) q.set('day', f.day);
+  window.open('/api/events.csv?' + q.toString(), '_blank');
+});
+
+$('setSave').addEventListener('click', async () => {
+  const fx = Number($('setFx').value);
+  if (!(fx > 0)) return toast('汇率必须是正数');
+  const creditRaw = $('setCredit').value.trim();
+  const creditToCny = creditRaw === '' ? null : Number(creditRaw);
+  if (creditToCny != null && !(creditToCny > 0)) return toast('credit 折算系数必须是正数或留空');
+  try {
+    const out = await api('/api/prices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { fxUsdToCny: fx, creditToCny } }),
+    });
+    toast(`设置已保存，重算 ${fmtInt(out.reprice.total)} 条`);
+    await loadPrices();
+    await loadSummary();
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  }
+});
+
+$('repriceBtn').addEventListener('click', async () => {
+  try {
+    const stats = await api('/api/reprice', { method: 'POST' });
+    toast(`重算完成：已计价 ${fmtInt(stats.priced)}，credit ${fmtInt(stats.credit)}，待确认 ${fmtInt(stats.unpriced)}`);
+    await loadSummary();
+    await loadPrices();
+  } catch (err) {
+    toast('重算失败：' + err.message);
+  }
+});
+
+$('addSubBtn').addEventListener('click', () => {
+  $('subForm').classList.remove('hidden');
+  $('sName').value = ''; $('sMonthly').value = '';
+  $('sFrom').value = new Date().toISOString().slice(0, 7);
+  $('sTo').value = ''; $('sNote').value = '';
+  $('sCovers').value = ''; $('sIncluded').value = '';
+});
+$('sCancel').addEventListener('click', () => $('subForm').classList.add('hidden'));
+$('sSave').addEventListener('click', () => {
+  const name = $('sName').value.trim();
+  const monthly = Number($('sMonthly').value);
+  const from = $('sFrom').value.trim();
+  if (!name || !(monthly >= 0) || !/^\d{4}-\d{2}$/.test(from)) return toast('名称 / 非负月费 / 起始月必填');
+  const covers = $('sCovers').value.trim()
+    ? $('sCovers').value.trim().split(/[,，、\s]+/).filter(Boolean)
+    : null;
+  const includedRaw = $('sIncluded').value.trim();
+  const entry = {
+    id: 'sub-' + name.replace(/[^a-z0-9一-龥]+/gi, '-').toLowerCase() + '-' + from,
+    name, monthlyCny: monthly, from,
+    to: $('sTo').value.trim() || null,
+    note: $('sNote').value.trim(),
+    covers,
+    includedCredits: includedRaw === '' ? null : Number(includedRaw),
+  };
+  const cur = (state.prices && state.prices.settings.subscriptions) || [];
+  saveSubs([...cur.filter((x) => x.id !== entry.id), entry]);
+});
+
+$('addPriceBtn').addEventListener('click', () => openPriceForm(null));
+$('pCancel').addEventListener('click', () => $('priceFormCard').classList.add('hidden'));
+$('pSave').addEventListener('click', () => {
+  const numOrNull = (v) => (v.trim() === '' ? null : Number(v));
+  const entry = {
+    id: $('pId').value.trim(),
+    match: $('pMatch').value.trim(),
+    currency: $('pCurrency').value,
+    input: Number($('pInput').value),
+    output: Number($('pOutput').value),
+    cacheRead: numOrNull($('pCacheRead').value),
+    cacheWrite: numOrNull($('pCacheWrite').value),
+    effectiveFrom: $('pFrom').value.trim(),
+    effectiveTo: $('pTo').value.trim() || null,
+    confidence: $('pConf').value,
+    source: $('pSource').value.trim(),
+    note: $('pNote').value.trim(),
+  };
+  if (!entry.id || !entry.match) return toast('ID 和匹配正则必填');
+  if (!(entry.input >= 0) || !(entry.output >= 0)) return toast('输入/输出价必须是非负数字');
+  if (!entry.source) return toast('请填写价格来源，便于追溯');
+  savePrices(entry);
+});
+
+loadSummary().catch((e) => {
+  $('alerts').innerHTML = `<div class="alert bad">加载失败：${esc(e.message)}（请确认服务已启动）</div>`;
+});
+setInterval(() => { if (state.tab === 'overview') loadSummary().catch(() => {}); }, 60000);
+</script>
+</body>
+</html>

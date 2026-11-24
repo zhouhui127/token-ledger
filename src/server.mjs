@@ -1,0 +1,668 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ADAPTERS } from './adapters/index.mjs';
+import { loadCursor, saveCursor } from './core/cursor.mjs';
+import {
+  costSplitRows,
+  createImportBatch,
+  dayCostSplit,
+  distinctModels,
+  eventsPage,
+  exportRows,
+  finishImportBatch,
+  hourTotals,
+  insertEvents,
+  listImportBatches,
+  listMonths,
+  modelCostSplit,
+  modelDaySeries,
+  modelSessions,
+  modelTotals,
+  modelTotalsOne,
+  monthTotals,
+  openDb,
+  overallTotals,
+  providerDaySeries,
+  providerDayTotals,
+  providerHealth,
+  sessionDetail,
+  sessionTotals,
+  undoImportBatch,
+  unpricedModels,
+} from './core/db.mjs';
+import { csvTemplate, parseImport } from './core/importer.mjs';
+import { DATA_DIR, DB_PATH } from './core/paths.mjs';
+import { loadPricing, saveSettings, saveUserPrices, toCny } from './core/pricing.mjs';
+import { repriceAll } from './core/reprice.mjs';
+import { readLastSync, runSync } from './core/sync.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML = path.join(HERE, 'web', 'index.html');
+
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function prevMonth(month) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function daysOfMonth(month) {
+  const [y, m] = month.split('-').map(Number);
+  const total = new Date(y, m, 0).getDate();
+  const now = new Date();
+  const isCurrent = month === currentMonth();
+  const last = isCurrent ? now.getDate() : total;
+  const days = [];
+  for (let d = 1; d <= last; d++) {
+    days.push(`${month}-${String(d).padStart(2, '0')}`);
+  }
+  return days;
+}
+
+/** 原币双列 → CNY 汇总。精确（协议价/credit 折算）与估算（公开价/占位价）分列。 */
+function foldCost(rows, settings) {
+  const fx = Number(settings.fxUsdToCny) || 7.1;
+  const out = { exactCny: 0, estimatedCny: 0, unpricedEvents: 0, credit: 0, byProvider: {} };
+  for (const r of rows) {
+    const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    const p = (out.byProvider[r.provider] ||= { exactCny: 0, estimatedCny: 0, unpricedEvents: 0, credit: 0, events: 0 });
+    if (Number(r.cost_estimated) === 0) {
+      out.exactCny += cny;
+      p.exactCny += cny;
+    } else {
+      out.estimatedCny += cny;
+      p.estimatedCny += cny;
+    }
+    out.unpricedEvents += Number(r.unpriced || 0);
+    p.unpricedEvents += Number(r.unpriced || 0);
+    out.credit += Number(r.credit || 0);
+    p.credit += Number(r.credit || 0);
+    p.events += Number(r.events || 0);
+  }
+  return out;
+}
+
+function daemonStatus() {
+  try {
+    const pid = Number(fs.readFileSync(path.join(DATA_DIR, 'daemon.pid'), 'utf8').trim());
+    let alive = false;
+    try {
+      process.kill(pid, 0);
+      alive = true;
+    } catch {
+      alive = false;
+    }
+    let lastLine = '';
+    try {
+      const log = fs.readFileSync(path.join(DATA_DIR, 'daemon.log'), 'utf8');
+      const lines = log.trim().split('\n');
+      lastLine = lines[lines.length - 1] || '';
+    } catch {
+      // 无日志
+    }
+    return { running: alive, pid: alive ? pid : null, lastLine };
+  } catch {
+    return { running: false, pid: null, lastLine: '' };
+  }
+}
+
+function buildSummary(db, month) {
+  const months = listMonths(db);
+  const active = month || months[0]?.month || currentMonth();
+  const like = `${active}%`;
+  const { settings } = loadPricing();
+
+  const totals = monthTotals(db, like);
+  const promptTokens = totals.input_fresh + totals.cache_read;
+  totals.cache_hit = promptTokens > 0 ? totals.cache_read / promptTokens : 0;
+
+  return {
+    month: active,
+    months,
+    overall: overallTotals(db),
+    totals,
+    prev: monthTotals(db, `${prevMonth(active)}%`),
+    days: daysOfMonth(active),
+    series: providerDaySeries(db, like),
+    hours: hourTotals(db, like),
+    providers: providerDayTotals(db, like),
+    models: modelTotals(db, like, 30),
+    sessions: sessionTotals(db, like, 8),
+    imports: listImportBatches(db, 12),
+    cost: foldCost(costSplitRows(db, like), settings),
+    costSeries: foldDayCost(dayCostSplit(db, like), settings),
+    subscriptions: settings.subscriptions || [],
+    subscriptionActive: (settings.subscriptions || []).filter(
+      (s) => String(s.from) <= active && (!s.to || String(s.to) >= active),
+    ),
+    subscriptionMonthlyCny: (settings.subscriptions || [])
+      .filter((s) => String(s.from) <= active && (!s.to || String(s.to) >= active))
+      .reduce((a, s) => a + Number(s.monthlyCny), 0),
+    unpriced: unpricedModels(db, like),
+    settings,
+    daemon: daemonStatus(),
+    lastSync: readLastSync(),
+    adapters: ADAPTERS.map((a) => {
+      const det = a.detect();
+      return { id: a.id, name: a.name, found: det.found, detail: det.detail };
+    }),
+    dbPath: DB_PATH,
+    generatedAt: Date.now(),
+  };
+}
+
+/** 每日费用 → { day, exactCny, estimatedCny } */
+function foldDayCost(rows, settings) {
+  const fx = Number(settings.fxUsdToCny) || 7.1;
+  const byDay = new Map();
+  for (const r of rows) {
+    const d = byDay.get(r.day) || { day: r.day, exactCny: 0, estimatedCny: 0 };
+    const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    if (Number(r.cost_estimated) === 0) d.exactCny += cny;
+    else d.estimatedCny += cny;
+    byDay.set(r.day, d);
+  }
+  return [...byDay.values()];
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > 8e6) req.destroy();
+    });
+    req.on('end', () => resolve(data));
+    req.on('error', () => resolve(''));
+  });
+}
+
+function csvEscape(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function sendCsv(res, filename, head, rows) {
+  const body = rows.map((r) => r.map(csvEscape).join(',')).join('\n');
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+  });
+  res.end('﻿' + head.join(',') + '\n' + body);
+}
+
+function validatePriceEntry(e) {
+  if (!e || typeof e !== 'object') return '条目必须是对象';
+  if (!e.id || typeof e.id !== 'string') return '缺少 id';
+  if (!e.match || typeof e.match !== 'string') return '缺少 match 正则';
+  try {
+    new RegExp(e.match, 'i');
+  } catch {
+    return `match 正则非法: ${e.match}`;
+  }
+  const cur = String(e.currency || '').toUpperCase();
+  if (cur !== 'CNY' && cur !== 'USD') return 'currency 必须是 CNY 或 USD';
+  for (const k of ['input', 'output']) {
+    if (!(Number(e[k]) >= 0)) return `${k} 必须是非负数字`;
+  }
+  for (const k of ['cacheRead', 'cacheWrite']) {
+    if (e[k] != null && !(Number(e[k]) >= 0)) return `${k} 必须是非负数字或留空`;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(e.effectiveFrom || ''))) return 'effectiveFrom 需要 YYYY-MM-DD';
+  if (e.effectiveTo != null && e.effectiveTo !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(e.effectiveTo))) {
+    return 'effectiveTo 需要 YYYY-MM-DD 或留空';
+  }
+  if (!['contract', 'official', 'placeholder'].includes(e.confidence)) {
+    return 'confidence 必须是 contract / official / placeholder';
+  }
+  return null;
+}
+
+function handle(req, res, db) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+
+  if (url.pathname === '/' || url.pathname === '/index.html') {
+    try {
+      const html = fs.readFileSync(INDEX_HTML);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(html);
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(`读取页面失败: ${err.message}`);
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/summary') {
+    const month = url.searchParams.get('month') || undefined;
+    sendJson(res, 200, buildSummary(db, month));
+    return;
+  }
+
+  if (url.pathname === '/api/import/template') {
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="token-import-template.csv"',
+      'Cache-Control': 'no-store',
+    });
+    res.end('﻿' + csvTemplate());
+    return;
+  }
+
+  if (url.pathname === '/api/import' && req.method === 'POST') {
+    readBody(req).then((body) => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const text = String(payload.text || '');
+        if (!text.trim()) {
+          sendJson(res, 400, { error: '文件内容为空' });
+          return;
+        }
+        const provider = payload.provider ? String(payload.provider) : undefined;
+        const { settings } = loadPricing();
+        const { events, errors, parsed, skipped } = parseImport(text, {
+          file: payload.name || 'web-upload',
+          provider,
+          usdCnyRate: settings.fxUsdToCny,
+        });
+
+        if (payload.dry) {
+          sendJson(res, 200, { dry: true, parsed, skipped, events: events.length, errors });
+          return;
+        }
+
+        const batchId = createImportBatch(db, {
+          fileName: payload.name || 'web-upload',
+          provider: provider || '',
+          parsed,
+          skipped,
+        });
+        const inserted = insertEvents(db, events, batchId);
+        finishImportBatch(db, batchId, inserted);
+
+        sendJson(res, 200, {
+          dry: false,
+          batchId,
+          parsed,
+          skipped,
+          inserted,
+          duplicates: events.length - inserted,
+          errors,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/imports') {
+    sendJson(res, 200, { batches: listImportBatches(db, 12) });
+    return;
+  }
+
+  if (url.pathname === '/api/import/undo' && req.method === 'POST') {
+    readBody(req).then((body) => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const id = Number(payload.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          sendJson(res, 400, { error: '缺少有效的批次 ID' });
+          return;
+        }
+        const result = undoImportBatch(db, id);
+        if (!result) {
+          sendJson(res, 404, { error: `批次 #${id} 不存在` });
+          return;
+        }
+        sendJson(res, 200, { id, deleted: result.deleted });
+      } catch (err) {
+        sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/status') {
+    sendJson(res, 200, {
+      dbPath: DB_PATH,
+      adapters: ADAPTERS.map((a) => {
+        const det = a.detect();
+        return { id: a.id, name: a.name, found: det.found, detail: det.detail };
+      }),
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/health') {
+    const health = providerHealth(db);
+    sendJson(res, 200, {
+      daemon: daemonStatus(),
+      providers: health,
+      adapters: ADAPTERS.map((a) => {
+        const det = a.detect();
+        return { id: a.id, name: a.name, found: det.found, detail: det.detail };
+      }),
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/sync' && req.method === 'POST') {
+    readBody(req).then(() => {
+      try {
+        const cursor = loadCursor();
+        const out = runSync(db, ADAPTERS, cursor);
+        saveCursor(cursor);
+        sendJson(res, 200, out);
+      } catch (err) {
+        sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    });
+    return;
+  }
+
+  // ---- 价格表 ----
+  if (url.pathname === '/api/prices' && req.method === 'GET') {
+    const { defaults, user, entries, settings } = loadPricing(true);
+    sendJson(res, 200, {
+      defaults,
+      user,
+      settings,
+      effective: entries.map(({ re, ...rest }) => rest),
+      models: distinctModels(db),
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/prices' && req.method === 'POST') {
+    readBody(req).then((body) => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        if (Array.isArray(payload.userEntries)) {
+          for (const e of payload.userEntries) {
+            const err = validatePriceEntry(e);
+            if (err) {
+              sendJson(res, 400, { error: `价格条目 ${e?.id || '?'}: ${err}` });
+              return;
+            }
+          }
+          saveUserPrices(payload.userEntries);
+        }
+        if (payload.settings && typeof payload.settings === 'object') {
+          const patch = {};
+          if (payload.settings.fxUsdToCny != null) {
+            const fx = Number(payload.settings.fxUsdToCny);
+            if (!(fx > 0)) {
+              sendJson(res, 400, { error: '汇率必须是正数' });
+              return;
+            }
+            patch.fxUsdToCny = fx;
+            patch.fxDate = new Date().toISOString().slice(0, 10);
+          }
+          if (payload.settings.creditToCny !== undefined) {
+            const c = payload.settings.creditToCny;
+            patch.creditToCny = c == null || c === '' ? null : Number(c);
+            if (patch.creditToCny != null && !(patch.creditToCny > 0)) {
+              sendJson(res, 400, { error: 'credit 折算系数必须是正数或留空' });
+              return;
+            }
+          }
+          if (Array.isArray(payload.settings.subscriptions)) {
+            for (const s of payload.settings.subscriptions) {
+              if (!s || !s.id || !s.name || !(Number(s.monthlyCny) >= 0)) {
+                sendJson(res, 400, { error: '订阅条目需要 id / name / 非负月费（免费档=0）' });
+                return;
+              }
+              // 客户端编码错误（如 GBK body）会产生 U+FFFD 替换符，拒收防脏数据入库
+              if (/\uFFFD/.test(`${s.name}${s.note || ''}`)) {
+                sendJson(res, 400, { error: '订阅条目含无效编码字符（U+FFFD），请检查请求体编码是否为 UTF-8' });
+                return;
+              }
+              if (!/^\d{4}-\d{2}$/.test(String(s.from || ''))) {
+                sendJson(res, 400, { error: '订阅起始月需要 YYYY-MM' });
+                return;
+              }
+              if (s.to != null && s.to !== '' && !/^\d{4}-\d{2}$/.test(String(s.to))) {
+                sendJson(res, 400, { error: '订阅结束月需要 YYYY-MM 或留空' });
+                return;
+              }
+              if (s.covers != null && (!Array.isArray(s.covers) || s.covers.some((x) => typeof x !== 'string'))) {
+                sendJson(res, 400, { error: 'covers 必须是 provider id 字符串数组' });
+                return;
+              }
+              if (s.includedCredits != null && !(Number(s.includedCredits) >= 0)) {
+                sendJson(res, 400, { error: '月含额 credits 必须是非负数字或留空' });
+                return;
+              }
+            }
+            patch.subscriptions = payload.settings.subscriptions;
+          }
+          saveSettings(patch);
+        }
+        const stats = repriceAll(db);
+        sendJson(res, 200, { ok: true, reprice: stats, settings: loadPricing(true).settings });
+      } catch (err) {
+        sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/reprice' && req.method === 'POST') {
+    readBody(req).then(() => {
+      try {
+        const stats = repriceAll(db);
+        sendJson(res, 200, stats);
+      } catch (err) {
+        sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    });
+    return;
+  }
+
+  // ---- 明细 ----
+  if (url.pathname === '/api/model') {
+    const model = url.searchParams.get('model');
+    if (!model) {
+      sendJson(res, 400, { error: '缺少 model 参数' });
+      return;
+    }
+    const month = url.searchParams.get('month') || currentMonth();
+    const like = `${month}%`;
+    const { settings } = loadPricing();
+    const fx = Number(settings.fxUsdToCny) || 7.1;
+    const totals = modelTotalsOne(db, model, like);
+    const days = modelDaySeries(db, model, like).map((d) => {
+      const prompt = Number(d.input_fresh) + Number(d.cache_read);
+      return { ...d, hit: prompt > 0 ? Number(d.cache_read) / prompt : 0 };
+    });
+    let exact = 0;
+    let estimated = 0;
+    for (const r of modelCostSplit(db, model, like)) {
+      const cny = Number(r.cost_cny) + Number(r.cost_usd) * fx;
+      if (Number(r.cost_estimated) === 0) exact += cny;
+      else estimated += cny;
+    }
+    sendJson(res, 200, {
+      model,
+      month,
+      totals,
+      days,
+      cost: { exactCny: exact, estimatedCny: estimated },
+      sessions: modelSessions(db, model, like, 10),
+      settings,
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/events') {
+    const q = {
+      provider: url.searchParams.get('provider') || undefined,
+      model: url.searchParams.get('model') || undefined,
+      day: url.searchParams.get('day') || undefined,
+      limit: Math.min(Number(url.searchParams.get('limit')) || 50, 500),
+      offset: Number(url.searchParams.get('offset')) || 0,
+    };
+    sendJson(res, 200, eventsPage(db, q));
+    return;
+  }
+
+  if (url.pathname === '/api/events.csv') {
+    const q = {
+      provider: url.searchParams.get('provider') || undefined,
+      model: url.searchParams.get('model') || undefined,
+      day: url.searchParams.get('day') || undefined,
+      limit: 100000,
+      offset: 0,
+    };
+    const { rows } = eventsPage(db, q);
+    const { settings } = loadPricing();
+    const head = [
+      'ts', 'day', 'provider', 'model', 'input_fresh', 'output', 'cache_read', 'cache_write',
+      'total_tokens', 'credit', 'cost_usd', 'cost_cny', 'cost_cny_display', 'price_confidence',
+      'session_id', 'project_path',
+    ];
+    const body = rows.map((r) => [
+      new Date(r.ts).toISOString(), r.day, r.provider, r.model,
+      r.input_fresh, r.output, r.cache_read, r.cache_write, r.total_tokens,
+      r.credit, r.cost_usd, r.cost_cny,
+      toCny(r.cost_usd, r.cost_cny, settings)?.toFixed(6) ?? '',
+      r.price_confidence ?? 'unpriced', r.session_id, r.project_path,
+    ]);
+    sendCsv(res, 'token-events.csv', head, body);
+    return;
+  }
+
+  if (url.pathname === '/api/session') {
+    const id = url.searchParams.get('id');
+    if (!id) {
+      sendJson(res, 400, { error: '缺少会话 ID' });
+      return;
+    }
+    const rows = sessionDetail(db, id);
+    if (!rows.length) {
+      sendJson(res, 404, { error: '未找到该会话' });
+      return;
+    }
+    const { settings } = loadPricing();
+    const totals = rows.reduce(
+      (acc, r) => {
+        acc.events += Number(r.events) || 0;
+        acc.tokens += Number(r.tokens) || 0;
+        acc.credit += Number(r.credit) || 0;
+        acc.costCny += Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * Number(settings.fxUsdToCny || 7.1);
+        return acc;
+      },
+      { events: 0, tokens: 0, credit: 0, costCny: 0 },
+    );
+    sendJson(res, 200, {
+      id,
+      provider: rows[0].provider,
+      project: rows[0].project_path,
+      rows,
+      totals,
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/export.csv') {
+    const month = url.searchParams.get('month') || currentMonth();
+    const rows = exportRows(db, `${month}%`);
+    const { settings } = loadPricing();
+    const head = [
+      'date', 'provider', 'model', 'events', 'input_fresh', 'output',
+      'cache_read', 'cache_write', 'total_tokens', 'credit', 'cost_usd', 'cost_cny', 'cost_cny_display',
+    ];
+    const body = rows.map((r) => [
+      r.day, r.provider, r.model, r.events, r.input_fresh, r.output,
+      r.cache_read, r.cache_write, r.tokens, r.credit, r.cost_usd, r.cost_cny,
+      (Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * Number(settings.fxUsdToCny || 7.1)).toFixed(6),
+    ]);
+    sendCsv(res, `token-report-${month}.csv`, head, body);
+    return;
+  }
+
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not found');
+}
+
+function openBrowser(url) {
+  const cmd =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', url]]
+      : process.platform === 'darwin'
+        ? ['open', [url]]
+        : ['xdg-open', [url]];
+  try {
+    spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).unref();
+  } catch {
+    // 打开失败不影响服务
+  }
+}
+
+export function startServer({ port = 7788, open = true, syncOnStart = true } = {}) {
+  const db = openDb();
+
+  if (syncOnStart) {
+    const cursor = loadCursor();
+    const out = runSync(db, ADAPTERS, cursor);
+    saveCursor(cursor);
+    for (const r of out.results) {
+      if (r.skipped) console.log(`- ${r.name}: 跳过（${r.detail}）`);
+      else if (r.error) console.log(`! ${r.name}: ${r.error}`);
+      else console.log(`+ ${r.name}: 新增 ${r.inserted} 条`);
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    try {
+      handle(req, res, db);
+    } catch (err) {
+      sendJson(res, 500, { error: String(err?.message || err) });
+    }
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`端口 ${port} 已被占用，换一个: token-dashboard web --port ${port + 1}`);
+      process.exit(1);
+    }
+    throw err;
+  });
+
+  server.listen(port, '127.0.0.1', () => {
+    const url = `http://127.0.0.1:${port}`;
+    console.log(`\n仪表盘已启动: ${url}`);
+    console.log(`数据库: ${DB_PATH}`);
+    console.log('Ctrl+C 退出\n');
+    if (open) openBrowser(url);
+  });
+
+  return server;
+}

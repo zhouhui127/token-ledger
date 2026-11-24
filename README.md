@@ -1,0 +1,72 @@
+# Token Ledger · 本机 AI 工具 token 账本
+
+本地优先的 Windows 桌面统计工具：采集本机 AI Agent 工具的每日 token 消耗，按版本化价格表做费用估算，
+区分**精确 / 估算 / 订阅固定成本**三层账。数据 100% 留在本机（SQLite + JSON），无任何云端上传。
+
+版本：v1.0.0（2026-11-24 固化）
+
+## 覆盖范围
+
+| 工具 | 采集方式 | 状态 |
+|---|---|---|
+| Claude Code | `~/.claude/projects/**/*.jsonl` | ✅ 已接入 |
+| WorkBuddy | `~/.workbuddy/projects/**/*.jsonl`（含 subagents） | ✅ 已接入 |
+| OpenClaw | `~/.openclaw/agents/*/sessions/`（活 jsonl + 明文归档 + zst 归档） | ✅ 已接入 |
+| MiniMax Code | `~/.minimax/v2/sessions/YYYY/MM/DD/*/messages.jsonl` | ✅ 已接入 |
+| ZCode | `~/.zcode/cli/db/db.sqlite`（model_usage 表） | ✅ 适配器就绪（首用自动入库） |
+| Trae | DB 加密（SQLCipher），暂不做 | ⏸ 裁决暂不做 |
+| 豆包 / 智谱清言 | 消费级客户端无本地 token 日志 | ❌ 裁决排除 |
+| （范围外）Kimi Code / Codex CLI | 适配器保留，UI 标"范围外" | 数据保留 |
+
+## 快速开始
+
+```bash
+# 环境：Node >= 22.5（用到 node:sqlite 与 zlib zstd），零外部依赖
+npm run web          # 启动仪表盘 http://127.0.0.1:7789（默认自动开浏览器）
+npm run daemon       # 前台守护进程（每 15 分钟增量同步）
+npm run autostart    # 注册 Windows 开机自启（后台守护）
+npm run autostart:off# 取消自启并停止守护
+npm run sync         # 手动增量同步一次
+npm run status       # 各工具检测状态与入库统计
+npm run report       # 月度报表（--month YYYY-MM）
+npm run reprice      # 按当前价格表全量重算历史费用（token 不动）
+npm run backfill     # 回填历史 thinking token（CC 日志）
+npm run import       # 手动导入 CSV/JSON（--template / --list / --undo）
+npm run config       # 查看/设置 USD→CNY 汇率（--usd-cny 7.25）
+npm run accept       # 适配器+价格体系验收（8 项）
+npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
+```
+
+数据目录：`~/.token-dashboard/`（`usage.db` / `cursor.json` / `settings.json` / `prices.user.json` / `daemon.log` / `last-sync.json`）。
+代码与数据分离：删库重扫可重建（dedupe_key 幂等），改价格只重算钱不动 token。
+
+## 费用三层账（核心口径）
+
+1. **精确层**：按量实付——协议价/官价计价的未覆盖订阅事件、未覆盖工具的 credit 折算。
+2. **估算层**：等价按量参考——订阅覆盖月份的 token 消耗按官价折算（徽章「等价参考」）、
+   占位价、工具自算成本兜底；订阅覆盖但无官价的事件标「订阅已覆盖」零成本。
+3. **订阅固定成本**：月费单列（不混入 token 层）。订阅条目可声明 `covers`（覆盖工具）与
+   `includedCredits`（月含额）；被覆盖工具的 credit 视为订阅+赠送配额消耗，边际 0。
+
+价格表：内置 `src/core/prices.default.json` + 用户覆盖 `prices.user.json`（同 id 覆盖），
+每条带 `effectiveFrom/effectiveTo`（历史事件按事件日匹配版本，调价不回溯）、`source`、`confidence`
+（contract/official/placeholder）、峰谷字段（`peakHours/peakInput/peakOutput`，按请求本地小时区分）。
+展示层按手动固定汇率折 CNY（不接外部汇率接口）。
+
+## UI 视图
+
+- **总览**：四分 token KPI、费用三层、缓存命中率、每日堆叠趋势（token/费用双模式）、
+  10 工具状态卡、Top 模型、高消耗会话（点击开抽屉）、待计价提醒、采集健康告警
+- **明细**：事件级筛选/分页/CSV 导出
+- **价格表**：汇率与 credit 系数、订阅固定成本管理、生效价格表编辑、未计价模型一键补价
+- **模型深度**：模型选择、缓存命中率趋势线、thinking 占比、会话成本排行
+- 深/浅双主题（localStorage 持久化，默认跟随系统）
+
+## 已知限制
+
+- WorkBuddy credit 与 `workbuddy.db` turn 级对账偏差 ~3.7%（request 级 vs turn 级口径，量级校验通过）
+- DeepSeek 高峰缓存命中价未公开核实，沿用空闲价（条目备注标明）
+- 账户维度不做（日志无账户字段）；代理校验层不做（日志口径自洽，工程量大）
+- OpenClaw 归档会被工具定期清理：同步频率需跑赢清理周期（`daemon --interval 5` 可加快）
+
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。

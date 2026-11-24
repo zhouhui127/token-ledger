@@ -1,0 +1,38 @@
+# Changelog
+
+## v1.0.0 — 2026-11-24（收尾固化）
+
+本日完成从"收编旧 daemon"到"功能闭环 + 资产固化"的全部工作：
+
+### 收编与迁移
+- 项目从 Trae CN 工作区缓存迁至 `D:\WorkSpace\code\token-dashboard`；合并并行会话新增功能
+  （会话明细/CSV 导出/config）；旧守护进程优雅停止后从新路径恢复自启
+- 硬编码 USD 占位价 → 版本化价格表（原币双列 + effectiveFrom + source/confidence + 用户覆盖 + 峰谷字段）
+- 历史费用全量重算机制（reprice），token 与钱分离
+
+### 采集
+- OpenClaw 适配器（三形态文件源含 zst 归档、Anthropic 口径、responseId 去重、清理漏采告警）
+- MiniMax Code 适配器实测修正（message.usage.input 系、Anthropic 语义、message_id 去重、自算成本兜底）
+- ZCode 适配器就绪（空库检测通过）；thinking 列 + backfill 历史回填
+- 采集健康：10 工具状态卡、解析失败/归档清理/同步报告过期告警（last-sync.json）
+
+### 费用口径（多轮用户纠正后定稿）
+- 三层账：精确（按量实付）/ 估算（等价参考/占位/自算）/ 订阅固定成本单列
+- 订阅 covers + includedCredits：WB 免费档(08→09)/高级版(10 起,¥199)、百炼 Lite 尝鲜(11 起,¥19.5,
+  covers claude-code)、方舟 Pro(05→10 停续费)；credit=订阅+赠送配额消耗边际 0
+- 10 条官价条目（MiniMax M3/M3.1-Flash、GLM-5.2/5.3-Flash、DeepSeek V4.1-Flash 峰谷、
+  Hy4、Kimi K3.1-Pro、qwen4-max 参考、Anthropic 三档），均带来源与核对日期
+- credit→CNY 0.048（CodeBuddy 官方加量包面值）；U+FFFD 拒收闸防编码脏数据
+
+### UI（全新设计，不沿用旧版）
+- 纸感仪表风零依赖单文件：总览/明细/价格表/模型深度四视图
+- 深/浅双主题（持久化+跟随系统）；会话抽屉；费用趋势双模式；订阅感叹号悬浮明细；
+  价格编辑器与订阅管理全链路；模型深度（命中率折线/thinking 占比/会话排行）
+
+### 验证与固化
+- 验收 8/8 PASS；UI 冒烟 47/47 PASS（Playwright 真实渲染）
+- README / ARCHITECTURE / CHANGELOG；package.json v1.0.0 + accept/smoke 脚本；git 首提交
+
+### 裁决不做
+- Trae（DB 加密）、豆包/智谱清言（无本地 token 日志）、账户维度（日志无账户字段）、
+  代理校验层（日志自洽、工程量大）

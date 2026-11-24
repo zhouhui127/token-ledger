@@ -1,0 +1,264 @@
+// UI 冒烟：真实 Chromium 渲染 + 价格编辑器全链路（补价→重算→删除→恢复）。
+// 用法: node scripts/smoke-ui.mjs [--port 7789]
+import { chromium } from 'file:///D:/WorkSpace/code/campus-3d-lab/node_modules/playwright/index.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SHOTS = path.join(HERE, '..', 'docs');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const portIdx = process.argv.indexOf('--port');
+const PORT = portIdx > 0 ? process.argv[portIdx + 1] : '7789';
+const BASE = `http://127.0.0.1:${PORT}`;
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok });
+  console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ' — ' + detail : ''}`);
+}
+
+const browser = await chromium.launch({ channel: 'chromium', headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+const consoleErrors = [];
+page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+page.on('pageerror', (e) => consoleErrors.push(String(e)));
+
+try {
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(600);
+
+  // 1. 总览渲染
+  const kTokens = await page.textContent('#kTokens');
+  check('总览 KPI token 渲染', kTokens && kTokens !== '–', kTokens);
+  const kCost = await page.textContent('#kCost');
+  check('费用 KPI 渲染', kCost && kCost.includes('¥'), kCost);
+  const bars = await page.locator('#trendWrap rect[data-day]').count();
+  check('趋势图柱渲染', bars >= 20, `${bars} 个柱`);
+  const tools = await page.locator('#toolList .toolrow').count();
+  check('分工具行渲染', tools >= 2, `${tools} 个工具`);
+  const models = await page.locator('#modelRows tr').count();
+  check('Top 模型表渲染', models >= 3, `${models} 行`);
+  const alerts = await page.locator('#alerts .alert').count();
+  check('提示条渲染（含未计价/credit 提醒）', alerts >= 1, `${alerts} 条`);
+  const daemonTxt = await page.textContent('#daemonText');
+  check('守护进程状态显示', daemonTxt.includes('运行中'), daemonTxt);
+
+  // 1f. WB 订阅配额感知：含额内 credit 零边际 + 超额 reference 估算
+  // WB 全周期订阅/免费档覆盖：credit 均为配额消耗，边际 0（含赠送积分叠加）
+  const wbEarly = await (await fetch(BASE + '/api/events?provider=workbuddy&day=2026-11-02&limit=100')).json();
+  const wbLate = await (await fetch(BASE + '/api/events?provider=workbuddy&limit=100')).json();
+  const confEarly = new Set(wbEarly.rows.map((r) => r.price_confidence));
+  const confLate = new Set(wbLate.rows.map((r) => r.price_confidence));
+  check('WB 等价参考（月初/近日）', confEarly.has('reference') && confLate.has('reference'),
+    `月初 ${[...confEarly].join(',')} / 近日 ${[...confLate].join(',')}`);
+  const novSum = await (await fetch(BASE + '/api/summary')).json();
+  check('WB 参考入估算层而非精确层', novSum.cost.byProvider.workbuddy.exactCny === 0 && novSum.cost.byProvider.workbuddy.estimatedCny > 0,
+    `exact ${novSum.cost.byProvider.workbuddy.exactCny} / est ${novSum.cost.byProvider.workbuddy.estimatedCny.toFixed(2)}`);
+  // CC 走百炼订阅：11 月 token 层为等价参考（估算层），精确层应为 0
+  const ccNov = await (await fetch(BASE + '/api/events?provider=claude-code&day=2026-11&limit=50')).json();
+  const ccConfs = new Set(ccNov.rows.map((r) => r.price_confidence));
+  check('CC 订阅内等价参考', ccConfs.has('reference') && novSum.cost.byProvider['claude-code'].exactCny === 0 && novSum.cost.byProvider['claude-code'].estimatedCny > 0,
+    `confs ${[...ccConfs].join(',')} / exact ${novSum.cost.exactCny} / est ${novSum.cost.estimatedCny.toFixed(2)}`);
+
+  // 1c. 工具状态卡：OpenClaw 有数据 + Trae/豆包/智谱 状态行
+  const toolNames = await page.locator('#toolList .tname').allTextContents();
+  check('OpenClaw 状态卡有数据', toolNames.some((t) => t.includes('OpenClaw')), toolNames.join(','));
+  check('暂不做/排除工具显示状态', toolNames.some((t) => t.includes('Trae')) && toolNames.some((t) => t.includes('豆包')) && toolNames.some((t) => t.includes('智谱清言')));
+  // OpenClaw 历史数据在归档月份：切到有数据的月份再断言 token 数
+  const ocEv = await (await fetch(BASE + '/api/events?provider=openclaw&limit=1')).json();
+  const ocMonth = ocEv.rows && ocEv.rows[0] ? ocEv.rows[0].day.slice(0, 7) : null;
+  if (ocMonth) {
+    await page.selectOption('#monthSel', ocMonth);
+    // 条件等待：summary 含 7 适配器目录扫描，固定 sleep 在并发负载下会竞态
+    await page.locator('#toolList .toolrow', { hasText: 'OpenClaw' })
+      .filter({ hasText: '次请求' }).first().waitFor({ timeout: 8000 });
+    const ocRow = await page.locator('#toolList .toolrow', { hasText: 'OpenClaw' }).first().textContent();
+    check('OpenClaw 卡含 token 数（归档月份）', /亿|万/.test(ocRow), ocMonth + ' ' + ocRow.replace(/\s+/g, ' ').slice(0, 40));
+    // 回到最新月份
+    await page.selectOption('#monthSel', { index: 0 });
+    await page.locator('#toolList .toolrow', { hasText: 'WorkBuddy' })
+      .filter({ hasText: '次请求' }).first().waitFor({ timeout: 8000 });
+  } else {
+    check('OpenClaw 卡含 token 数（归档月份）', false, '无 openclaw 事件');
+  }
+
+  // 1d. 费用趋势切换
+  await page.click('#trendMode .chip[data-m="cost"]');
+  await page.waitForTimeout(300);
+  const trendSub = await page.textContent('#trendSub');
+  check('费用趋势模式', trendSub.includes('费用'), trendSub);
+  const costBars = await page.locator('#trendWrap rect[data-day]:not(.emptybar)').count();
+  check('费用趋势柱渲染', costBars >= 5, `${costBars} 个柱段`);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-cost-trend.png'), fullPage: false });
+  await page.click('#trendMode .chip[data-m="token"]');
+  await page.waitForTimeout(300);
+
+  // 1e. 会话抽屉
+  await page.locator('#sessionRows tr.clickable').first().click();
+  await page.locator('#drawerBody table tbody tr').first().waitFor({ timeout: 6000 });
+  const drawerOpen = await page.isVisible('#drawer');
+  const drawerHasTable = await page.locator('#drawerBody table tbody tr').count();
+  check('会话抽屉打开且有明细', drawerOpen && drawerHasTable >= 1, `${drawerHasTable} 行`);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-drawer.png'), fullPage: false });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  check('Esc 关闭抽屉', !(await page.isVisible('#drawer')));
+
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-overview.png'), fullPage: true });
+
+  // 1g. 模型深度页：KPI / 命中率折线 / thinking 占比 / 会话排行
+  await page.click('nav button[data-tab="models"]');
+  await page.waitForSelector('#modelSel option', { state: 'attached', timeout: 6000 });
+  await page.waitForSelector('#mHitWrap polyline', { timeout: 6000 });
+  const mTok = await page.textContent('#mTokens');
+  check('深度页 KPI 渲染', mTok !== '–', mTok);
+  await page.selectOption('#modelSel', 'minimax-m3.1-flash');
+  await page.waitForTimeout(800);
+  const mThink = await page.textContent('#mThink');
+  check('thinking 占比 > 0（回填后）', parseFloat(mThink) > 0, mThink);
+  const mSess = await page.locator('#mSessionRows tr').count();
+  check('深度页会话排行', mSess >= 1, `${mSess} 行`);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-model.png'), fullPage: true });
+  await page.click('nav button[data-tab="overview"]');
+  await page.waitForTimeout(500);
+
+  // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
+  await page.click('#themeBtn');
+  await page.waitForTimeout(400);
+  const theme1 = await page.evaluate(() => document.documentElement.dataset.theme);
+  check('切换暗黑模式', theme1 === 'dark', theme1);
+  const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  check('暗黑背景生效', bodyBg === 'rgb(20, 23, 20)', bodyBg);
+  const gridStroke = await page.evaluate(() => getComputedStyle(document.querySelector('#trendWrap line.gl')).stroke);
+  check('图表网格跟随主题', gridStroke === 'rgb(38, 43, 36)', gridStroke);
+  const barFill = await page.evaluate(() => document.querySelector('#trendWrap rect[data-day]:not(.emptybar)').getAttribute('fill'));
+  check('图表柱色板更新', ['#7FA8CC', '#5E8F7C', '#E0B45C', '#7CC4A4'].includes(barFill), barFill);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-overview-dark.png'), fullPage: true });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(600);
+  const theme2 = await page.evaluate(() => document.documentElement.dataset.theme);
+  check('刷新后主题持久化', theme2 === 'dark', theme2);
+  await page.click('#themeBtn');
+  await page.waitForTimeout(300);
+  const theme3 = await page.evaluate(() => document.documentElement.dataset.theme);
+  check('切回浅色模式', theme3 === 'light', theme3);
+
+  // 2. 明细视图
+  await page.click('nav button[data-tab="events"]');
+  await page.waitForTimeout(800);
+  const evRows = await page.locator('#evRows tr').count();
+  check('明细表渲染', evRows >= 10, `${evRows} 行`);
+  const evCount = await page.textContent('#evCount');
+  check('明细总数显示', /共 [\d,]+ 条/.test(evCount), evCount);
+  // 筛选 Claude Code
+  await page.selectOption('#fProvider', 'claude-code');
+  await page.click('#fApply');
+  await page.waitForTimeout(600);
+  const firstProvider = await page.textContent('#evRows tr:first-child td:nth-child(2)');
+  check('明细筛选生效', firstProvider === 'Claude Code', firstProvider);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-events.png'), fullPage: false });
+
+  // 3. 价格表视图
+  await page.click('nav button[data-tab="prices"]');
+  await page.waitForTimeout(800);
+  const priceRows = await page.locator('#priceRows tr').count();
+  check('价格表渲染', priceRows >= 5, `${priceRows} 条`);
+  const fxVal = await page.inputValue('#setFx');
+  check('汇率设置回显', Number(fxVal) === 7.1, fxVal);
+  const labelH = await page.evaluate(() =>
+    document.querySelector('#setCredit').closest('.field').querySelector('label').getBoundingClientRect().height);
+  check('credit 系数标签单行', labelH < 22, labelH.toFixed(1) + 'px');
+  await page.hover('label.oneline .info');
+  await page.waitForTimeout(250);
+  const tipContent = await page.evaluate(() =>
+    getComputedStyle(document.querySelector('label.oneline .info'), '::after').content);
+  check('感叹号悬浮显示说明', tipContent && tipContent !== 'none' && tipContent.includes('credit'), tipContent.slice(0, 24));
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(150);
+  const unpricedRows = await page.locator('#unpricedPrices tr').count();
+  check('未计价模型列表', unpricedRows >= 1, `${unpricedRows} 行`);
+
+  // 3b. 订阅固定成本全链路：添加 → 总览列示 → 删除
+  await page.click('#addSubBtn');
+  await page.fill('#sName', '冒烟订阅');
+  await page.fill('#sMonthly', '39');
+  await page.fill('#sFrom', '2026-11');
+  await page.click('#sSave');
+  await page.waitForTimeout(1800);
+  const subRow = await page.locator('#subRows tr', { hasText: '冒烟订阅' }).count();
+  check('订阅条目保存', subRow === 1, `${subRow} 行`);
+  await page.click('nav button[data-tab="overview"]');
+  await page.waitForTimeout(800);
+  const kSubs = await page.textContent('#kSubs');
+  const kSubsTip = await page.getAttribute('#kSubs .info', 'data-tip');
+  check('总览列示订阅月费（紧凑行）', /257\.50|218\.50/.test(kSubs) && !kSubs.includes('冒烟订阅'), kSubs.slice(0, 40));
+  await page.hover('#kSubs .info');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#kSubs .info'), '::after').content !== 'none', { timeout: 4000 });
+  const kSubsTipShown = await page.evaluate(() =>
+    getComputedStyle(document.querySelector('#kSubs .info'), '::after').content);
+  check('订阅感叹号悬浮显示明细', (kSubsTip || '').includes('冒烟订阅') && kSubsTipShown !== 'none', (kSubsTip || '').slice(0, 30));
+  await page.mouse.move(10, 10);
+  await page.click('nav button[data-tab="prices"]');
+  await page.waitForTimeout(800);
+  // 按行定位删除按钮：基线订阅存在时 first() 会误删第一行
+  await page.locator('#subRows tr', { hasText: '冒烟订阅' }).locator('[data-delsub]').click();
+  await page.waitForTimeout(1800);
+  const subGone = await page.locator('#subRows tr', { hasText: '冒烟订阅' }).count();
+  check('订阅删除恢复', subGone === 0);
+  const subBaseline = await page.locator('#subRows tr', { hasText: 'Coding Plan Pro' }).count();
+  check('基线订阅未被误删', subBaseline === 1);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-prices.png'), fullPage: true });
+
+  // 4. 价格编辑器全链路：ark 历史已标「订阅已覆盖」，补占位价 → 转等价参考 → 删除恢复 covered
+  // 断言用置信度迁移（确定性），不用全局计数（活数据漂移）。生效日设为过去覆盖历史事件。
+  const arkConfs = async () => {
+    const d = await (await fetch(BASE + '/api/events?model=ark-code-latest&limit=5')).json();
+    return new Set(d.rows.map((r) => r.price_confidence));
+  };
+  const confBefore = await arkConfs();
+  check('ark 历史订阅已覆盖徽章', confBefore.has('covered'), [...confBefore].join(','));
+  const before = await (await fetch(BASE + '/api/summary?month=2026-06')).json();
+
+  await page.click('#addPriceBtn');
+  await page.waitForTimeout(300);
+  const formVisible = await page.isVisible('#priceFormCard');
+  check('补价格表单打开', formVisible);
+  await page.fill('#pId', 'smoke-test-ark');
+  await page.fill('#pMatch', '^ark-code-latest');
+  await page.fill('#pInput', '1');
+  await page.fill('#pOutput', '1');
+  await page.fill('#pFrom', '2026-01-01');
+  await page.selectOption('#pConf', 'placeholder');
+  await page.fill('#pSource', 'UI 冒烟测试占位价（脚本自动删除）');
+  await page.click('#pSave');
+  await page.waitForTimeout(2500);
+
+  const confAfter = await arkConfs();
+  check('补价后转等价参考', confAfter.has('reference') && !confAfter.has('covered'), [...confAfter].join(','));
+  const after = await (await fetch(BASE + '/api/summary?month=2026-06')).json();
+  check('补价后估算费用增加', after.cost.estimatedCny > before.cost.estimatedCny, `¥${after.cost.estimatedCny.toFixed(2)}`);
+  const userBadge = await page.locator('#priceRows .badge.b-builtin', { hasText: '自定义' }).count();
+  check('自定义条目标记', userBadge >= 1, `${userBadge} 条`);
+
+  // 删除恢复
+  await page.locator('#priceRows [data-del="smoke-test-ark"]').click();
+  await page.waitForTimeout(2500);
+  const confRestored = await arkConfs();
+  check('删除后恢复订阅已覆盖', confRestored.has('covered'), [...confRestored].join(','));
+  const leftover = await page.locator('#priceRows [data-del="smoke-test-ark"]').count();
+  check('测试条目已清除', leftover === 0);
+
+  // 5. 控制台无错误
+  check('控制台无 JS 错误', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+} catch (err) {
+  check('执行异常', false, String(err));
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-error.png'), fullPage: true }).catch(() => {});
+} finally {
+  await browser.close();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n合计 ${results.length} 项：PASS ${results.length - failed.length}，FAIL ${failed.length}`);
+process.exit(failed.length ? 1 : 0);

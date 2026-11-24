@@ -1,0 +1,4 @@
+node_modules/
+docs/*.png
+*.log
+.DS_Store

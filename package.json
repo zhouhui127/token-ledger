@@ -1,0 +1,28 @@
+{
+  "name": "token-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first AI agent token usage collector",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "token-dashboard": "src/index.mjs"
+  },
+  "scripts": {
+    "web": "node --disable-warning=ExperimentalWarning src/index.mjs web",
+    "daemon": "node --disable-warning=ExperimentalWarning src/index.mjs daemon",
+    "autostart": "node --disable-warning=ExperimentalWarning src/index.mjs autostart on",
+    "autostart:off": "node --disable-warning=ExperimentalWarning src/index.mjs autostart off",
+    "status": "node --disable-warning=ExperimentalWarning src/index.mjs status",
+    "sync": "node --disable-warning=ExperimentalWarning src/index.mjs sync",
+    "import": "node --disable-warning=ExperimentalWarning src/index.mjs import",
+    "report": "node --disable-warning=ExperimentalWarning src/index.mjs report",
+    "reprice": "node --disable-warning=ExperimentalWarning src/index.mjs reprice",
+    "backfill": "node --disable-warning=ExperimentalWarning src/index.mjs backfill",
+    "config": "node --disable-warning=ExperimentalWarning src/index.mjs config",
+    "accept": "node --disable-warning=ExperimentalWarning scripts/accept.mjs",
+    "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke-ui.mjs"
+  }
+}
