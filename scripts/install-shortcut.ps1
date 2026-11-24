@@ -1,8 +1,9 @@
 ﻿# 创建桌面 + 开始菜单快捷方式（wscript 隐藏控制台启动 launch.mjs）
+param([string]$nodeExe = '')
 $scriptPath = $MyInvocation.MyCommand.Path
 if (-not $scriptPath) { $scriptPath = Join-Path $PSScriptRoot 'install-shortcut.ps1' }
 $repo = Split-Path -Parent (Split-Path -Parent $scriptPath)
-$node = (Get-Command node).Source
+$node = if ($nodeExe) { $nodeExe } else { (Get-Command node).Source }
 $desktopDir = Join-Path $repo 'desktop'
 New-Item -ItemType Directory -Force -Path $desktopDir | Out-Null
 $vbs = Join-Path $desktopDir 'launch.vbs'
