@@ -2,3 +2,5 @@ node_modules/
 docs/*.png
 *.log
 .DS_Store
+desktop/*.lnk
+desktop/launch.vbs

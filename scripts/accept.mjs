@@ -7,6 +7,8 @@ import * as minimaxCode from '../src/adapters/minimax-code.mjs';
 import * as claudeCode from '../src/adapters/claude-code.mjs';
 import * as codexCli from '../src/adapters/codex-cli.mjs';
 import * as openclaw from '../src/adapters/openclaw.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/core/db.mjs';
 import { openReadonlyCopy } from '../src/core/sqlite-copy.mjs';
 import { estimateCost, matchPrice, loadPricing } from '../src/core/pricing.mjs';
@@ -228,7 +230,15 @@ function checkOpenClaw() {
   );
 }
 
+function checkLauncher() {
+  const launch = fileURLToPath(new URL('./launch.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [launch, '--check'], { encoding: 'utf8', timeout: 30000 });
+  const ok = r.status === 0 && /"web":\s*true/.test(r.stdout || '');
+  record('桌面启动器', ok ? 'PASS' : 'FAIL', `--check exit ${r.status}：${(r.stdout || r.stderr || '').trim().slice(0, 80)}`);
+}
+
 console.log('token-dashboard 适配器验收\n');
+checkLauncher();
 checkOpenClaw();
 checkWorkBuddy();
 checkKimi();

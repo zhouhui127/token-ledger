@@ -3,7 +3,7 @@
 本地优先的 Windows 桌面统计工具：采集本机 AI Agent 工具的每日 token 消耗，按版本化价格表做费用估算，
 区分**精确 / 估算 / 订阅固定成本**三层账。数据 100% 留在本机（SQLite + JSON），无任何云端上传。
 
-版本：v1.0.0（2026-11-24 固化）
+版本：v1.1.0（2026-11-24 桌面形态）
 
 ## 覆盖范围
 
@@ -17,6 +17,21 @@
 | Trae | DB 加密（SQLCipher），暂不做 | ⏸ 裁决暂不做 |
 | 豆包 / 智谱清言 | 消费级客户端无本地 token 日志 | ❌ 裁决排除 |
 | （范围外）Kimi Code / Codex CLI | 适配器保留，UI 标"范围外" | 数据保留 |
+
+## 桌面形态（v1.1.0）
+
+双击桌面 / 开始菜单的 **Token Ledger** 图标 = 桌面应用体验：
+启动器确保 web + daemon 在跑 → 经 explorer 委托打开 Edge/Chrome **app-mode 无浏览器边框窗口**。
+零依赖零打包（不引 Electron/Tauri 构建链）；图标为品牌绿标。
+
+```bash
+npm run shortcut     # 安装桌面+开始菜单快捷方式与 app-window 快捷方式（含品牌图标）
+npm run launch       # 命令行等价入口（--check 只确保服务不开窗；--no-browser 同）
+```
+
+快捷方式链路：`Token Ledger.lnk → wscript desktop/launch.vbs（隐藏控制台）→ scripts/launch.mjs
+→ 服务自检/补启 → explorer desktop/app-window.lnk → msedge --app=http://127.0.0.1:7789`。
+注意：node 直接 spawn 浏览器在受限会话下 GUI 委托不生效，故开窗走 explorer 委托（实测结论）。
 
 ## 快速开始
 

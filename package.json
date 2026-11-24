@@ -1,6 +1,6 @@
 {
   "name": "token-dashboard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Local-first AI agent token usage collector",
@@ -23,6 +23,8 @@
     "backfill": "node --disable-warning=ExperimentalWarning src/index.mjs backfill",
     "config": "node --disable-warning=ExperimentalWarning src/index.mjs config",
     "accept": "node --disable-warning=ExperimentalWarning scripts/accept.mjs",
-    "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke-ui.mjs"
+    "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke-ui.mjs",
+    "launch": "node --disable-warning=ExperimentalWarning scripts/launch.mjs",
+    "shortcut": "powershell -File scripts/install-shortcut.ps1"
   }
 }

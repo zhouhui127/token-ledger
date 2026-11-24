@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.0 — 2026-11-24（桌面形态）
+
+- 裁决：app-mode 窗口 + 快捷方式路线（零依赖；本机无 Rust 排除 Tauri；Electron 打破零依赖排除）
+- `scripts/launch.mjs` 启动器：web/daemon 自检补启 + explorer 委托 app-window.lnk 开无框窗口
+  （--check / --no-browser 模式）；node 直接 spawn 浏览器 GUI 委托不生效的实测坑已绕开
+- `scripts/install-shortcut.ps1`：桌面 + 开始菜单快捷方式（wscript 隐藏控制台）+ 品牌 ICO
+  （纯 python 生成 32x32）；ps1 需 UTF-8 BOM（PS 5.1 无 BOM 按 GBK 读中文注释会吞行）
+- npm run launch / shortcut；README 桌面形态章节；验收新增启动器 --check 项
+
 ## v1.0.0 — 2026-11-24（收尾固化）
 
 本日完成从"收编旧 daemon"到"功能闭环 + 资产固化"的全部工作：
