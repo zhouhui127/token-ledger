@@ -603,8 +603,19 @@ function handle(req, res, db) {
   }
 
   if (url.pathname === '/favicon.ico') {
-    res.writeHead(204);
-    res.end();
+    // Edge app-mode 窗口的任务栏/标签图标取 favicon；伺服多尺寸品牌 ICO 保证清晰
+    const icoPath = path.join(HERE, '..', 'desktop', 'token-ledger-v2.ico');
+    try {
+      const buf = fs.readFileSync(icoPath);
+      res.writeHead(200, {
+        'Content-Type': 'image/x-icon',
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(buf);
+    } catch {
+      res.writeHead(204);
+      res.end();
+    }
     return;
   }
 
