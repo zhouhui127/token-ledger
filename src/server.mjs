@@ -818,8 +818,9 @@ function handle(req, res, db) {
     return;
   }
 
-  if (url.pathname === '/favicon.ico') {
+  if (url.pathname === '/favicon.ico' || url.pathname === '/favicon-v2.ico') {
     // Edge app-mode 窗口的任务栏/标签图标取 favicon；伺服多尺寸品牌 ICO 保证清晰
+    // favicon-v2.ico = URL 版本号绕 Edge 磁盘 Favicons 缓存（缓存按 URL 键控旧 16px 光栅）
     const icoPath = path.join(HERE, '..', 'desktop', 'token-ledger-v2.ico');
     try {
       const buf = fs.readFileSync(icoPath);
