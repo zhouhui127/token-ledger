@@ -5,7 +5,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -80,5 +80,14 @@ if (!noBrowser) {
   } else {
     spawn('cmd', ['/c', 'start', '', BASE], { detached: true, stdio: 'ignore' }).unref();
   }
+}
+// 200% DPI 下 Edge 供任务栏 32 物理小图被放大=马赛克；外部 WM_SETICON 直供 64 光栅
+if (!checkOnly) {
+  const r = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-File', path.join(HERE, 'set-window-icon.ps1')],
+    { encoding: 'utf8', timeout: 20000 },
+  );
+  if (r.stdout) console.log(r.stdout.trim());
 }
 console.log('Token Ledger 就绪:', BASE);
