@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.1 — 2026-11-25（升级生效修复）
+
+- **install.ps1 升级场景先停旧 web + 旧守护再启新**：此前覆盖文件后 autostart/launch
+  见"已在跑"跳过，朋友升级后仍跑旧代码直到重启电脑；升级 e2e 验证服务确实换代码
+- node 检测加固：用 Get-Command 全路径调版本探针 + try/catch（偶发 PATH 解析差异走便携兜底）
+- 数据目录 ~/.token-dashboard 不受安装影响；跨版本 schema 自动迁移（v1.2→v1.4 加 thinking 列）
+
 ## v1.4.0 — 2026-11-25（跨模型对比视图）
 
 - 第五视图「模型对比」：多选模型 chips（去重 model×provider 分组重复）+ 可排序对比表

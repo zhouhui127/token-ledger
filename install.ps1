@@ -13,8 +13,12 @@ Write-Output '== Token Ledger 安装 =='
 $node = $null
 $c = Get-Command node -ErrorAction SilentlyContinue
 if ($c) {
-  $major = & node -e 'console.log(process.versions.node.split(".")[0])'
-  if ([int]$major -ge 22) { $node = $c.Source }
+  try {
+    $major = & $c.Source -e 'console.log(process.versions.node.split(".")[0])'
+    if ([int]$major -ge 22) { $node = $c.Source }
+  } catch {
+    $node = $null
+  }
 }
 if (-not $node) {
   $nodeDir = Join-Path $InstallDir 'node'
@@ -46,7 +50,13 @@ Write-Output "应用目录: $app"
 # 3) 快捷方式（用选定的 node）
 & powershell -NoProfile -File (Join-Path $app 'scripts\install-shortcut.ps1') -nodeExe $node
 
-# 4) 开机自启 + 立即开窗
+# 4) 升级场景：停旧 web 与旧守护，否则 autostart/launch 见"已在跑"会跳过、旧代码继续服务
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+  Where-Object { $_.CommandLine -match 'index\.mjs web' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+& $node (Join-Path $app 'src\index.mjs') autostart off | Out-Null
+
+# 5) 开机自启 + 立即开窗（新代码）
 & $node (Join-Path $app 'src\index.mjs') autostart on
 & $node (Join-Path $app 'scripts\launch.mjs')
 
