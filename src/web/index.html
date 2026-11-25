@@ -600,7 +600,7 @@ function palette() {
 }
 const LABELS = { input_fresh:'新输入', cache_read:'缓存读', cache_write:'缓存写', output:'输出' };
 const CONF_LABEL = { contract:'协议价', official:'官方价', placeholder:'占位估算', credit:'配额内', reference:'等价参考', covered:'订阅已覆盖', unpriced:'待确认' };
-const PROVIDER_LABEL = { 'claude-code':'Claude Code', workbuddy:'WorkBuddy', openclaw:'OpenClaw', 'minimax-code':'MiniMax Code', zcode:'ZCode', 'kimi-code':'Kimi Code', 'codex-cli':'Codex CLI', trae:'Trae', doubao:'豆包' };
+const PROVIDER_LABEL = { 'claude-code':'Claude Code', workbuddy:'WorkBuddy', openclaw:'OpenClaw', 'minimax-code':'MiniMax Code', zcode:'ZCode', 'deepseek-harness':'DeepSeek Harness', 'kimi-code':'Kimi Code', 'codex-cli':'Codex CLI', trae:'Trae', doubao:'豆包' };
 const plabel = (p) => PROVIDER_LABEL[p] || p;
 
 const state = {
@@ -836,7 +836,7 @@ function showTip(ev, html) {
 }
 function hideTip() { $('tip').style.display = 'none'; }
 
-const SCOPE_ORDER = ['claude-code', 'workbuddy', 'openclaw', 'minimax-code', 'zcode'];
+const SCOPE_ORDER = ['claude-code', 'workbuddy', 'openclaw', 'minimax-code', 'zcode', 'deepseek-harness'];
 const OUT_OF_SCOPE = [
   { id: 'trae', name: 'Trae', note: '暂不做 · DB 加密' },
   { id: 'doubao', name: '豆包', note: '排除 · 无本地 token 日志' },

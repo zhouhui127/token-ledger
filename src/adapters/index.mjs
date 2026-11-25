@@ -5,8 +5,9 @@ import * as minimaxCode from './minimax-code.mjs';
 import * as claudeCode from './claude-code.mjs';
 import * as codexCli from './codex-cli.mjs';
 import * as openclaw from './openclaw.mjs';
+import * as deepseekHarness from './deepseek-harness.mjs';
 
-export const ADAPTERS = [workbuddy, kimiCode, zcode, minimaxCode, claudeCode, codexCli, openclaw];
+export const ADAPTERS = [workbuddy, kimiCode, zcode, minimaxCode, claudeCode, codexCli, openclaw, deepseekHarness];
 
 export function pickAdapters(only) {
   if (!only) return ADAPTERS;

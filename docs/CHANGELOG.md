@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.3.0 — 2026-11-25（DeepSeek Harness 接入）
+
+- 新增 DeepSeek Harness 适配器：~/.dsh/sessions/**/session.vN.jsonl.zstd
+  **多帧 zstd 追加写**（按帧魔数增量切分，尾部不完整帧留待下次）；
+  口径实测 Anthropic 语义（total=input+output+cacheRead）；usage 在 data.usage；
+  同目录 v3/v4 共存只读最高版本（迁移副本防双计）+ sync 内 seen 双保险；
+  首扫 11,092 事件 / 22.85 亿 token（deepseek-flash 主力）
+- UI 工具状态卡纳入 DeepSeek Harness；验收 10/10、冒烟 48/48
+- Trae 复核：database.db 与 Local Storage/config.db 均加密、无明文 usage 日志、
+  snapshot 仅代码快照 → 本版维持"加密不可采"状态卡；密钥提取不做（政策与脆弱性）
+
+## v1.2.0 — 2026-11-24（便携分发包）
+
+- install.cmd/install.ps1 一键安装（检测/npmmirror 下载便携 Node → 固定目录 → 快捷方式 → 自启 → 开窗）
+- scripts/uninstall.ps1 卸载器；README-FRIEND.md 朋友指南
+- scripts/make-dist.mjs：git archive 排除个人 CHANGELOG → dist zip（个人数据本在仓库外）
+- 安装/卸载本机临时目录 e2e 后恢复主仓库指向；install.cmd 不带 ExecutionPolicy Bypass
+
 ## v1.1.0 — 2026-11-24（桌面形态）
 
 - 裁决：app-mode 窗口 + 快捷方式路线（零依赖；本机无 Rust 排除 Tauri；Electron 打破零依赖排除）

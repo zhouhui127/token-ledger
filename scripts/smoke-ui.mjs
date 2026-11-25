@@ -65,6 +65,7 @@ try {
   // 1c. 工具状态卡：OpenClaw 有数据 + Trae/豆包/智谱 状态行
   const toolNames = await page.locator('#toolList .tname').allTextContents();
   check('OpenClaw 状态卡有数据', toolNames.some((t) => t.includes('OpenClaw')), toolNames.join(','));
+  check('DeepSeek Harness 状态卡', toolNames.some((t) => t.includes('DeepSeek Harness')), toolNames.join(','));
   check('暂不做/排除工具显示状态', toolNames.some((t) => t.includes('Trae')) && toolNames.some((t) => t.includes('豆包')) && toolNames.some((t) => t.includes('智谱清言')));
   // OpenClaw 历史数据在归档月份：切到有数据的月份再断言 token 数
   const ocEv = await (await fetch(BASE + '/api/events?provider=openclaw&limit=1')).json();

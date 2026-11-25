@@ -7,6 +7,7 @@ import * as minimaxCode from '../src/adapters/minimax-code.mjs';
 import * as claudeCode from '../src/adapters/claude-code.mjs';
 import * as codexCli from '../src/adapters/codex-cli.mjs';
 import * as openclaw from '../src/adapters/openclaw.mjs';
+import * as deepseekHarness from '../src/adapters/deepseek-harness.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/core/db.mjs';
@@ -237,8 +238,25 @@ function checkLauncher() {
   record('桌面启动器', ok ? 'PASS' : 'FAIL', `--check exit ${r.status}：${(r.stdout || r.stderr || '').trim().slice(0, 80)}`);
 }
 
+function checkHarness() {
+  const det = deepseekHarness.detect();
+  if (!det.found) return record('DeepSeek Harness', 'SKIP', '本机无 ~/.dsh/sessions');
+  const cursor = freshCursor();
+  const { events, stats } = deepseekHarness.sync({ cursor });
+  const unique = new Set(events.map((e) => e.dedupeKey)).size;
+  const negative = events.filter((e) => e.inputFresh < 0).length;
+  const again = deepseekHarness.sync({ cursor }).events.length;
+  const pass = events.length > 0 && unique === events.length && negative === 0 && again === 0;
+  record(
+    'DeepSeek Harness',
+    pass ? 'PASS' : 'FAIL',
+    `事件数 ${fmt(events.length)}；帧 ${stats.frames}；去重唯一 ${unique === events.length}；inputFresh<0 ${negative}；重复同步新增 ${again}`,
+  );
+}
+
 console.log('token-dashboard 适配器验收\n');
 checkLauncher();
+checkHarness();
 checkOpenClaw();
 checkWorkBuddy();
 checkKimi();

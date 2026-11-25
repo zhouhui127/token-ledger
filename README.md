@@ -13,6 +13,7 @@
 | WorkBuddy | `~/.workbuddy/projects/**/*.jsonl`（含 subagents） | ✅ 已接入 |
 | OpenClaw | `~/.openclaw/agents/*/sessions/`（活 jsonl + 明文归档 + zst 归档） | ✅ 已接入 |
 | MiniMax Code | `~/.minimax/v2/sessions/YYYY/MM/DD/*/messages.jsonl` | ✅ 已接入 |
+| DeepSeek Harness | `~/.dsh/sessions/**/session.vN.jsonl.zstd`（多帧追加） | ✅ 已接入 |
 | ZCode | `~/.zcode/cli/db/db.sqlite`（model_usage 表） | ✅ 适配器就绪（首用自动入库） |
 | Trae | DB 加密（SQLCipher），暂不做 | ⏸ 裁决暂不做 |
 | 豆包 / 智谱清言 | 消费级客户端无本地 token 日志 | ❌ 裁决排除 |
