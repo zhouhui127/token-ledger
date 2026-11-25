@@ -651,6 +651,64 @@ function handle(req, res, db) {
     return;
   }
 
+  if (url.pathname === '/api/compare') {
+    const month = url.searchParams.get('month') || currentMonth();
+    const like = `${month}%`;
+    const { settings } = loadPricing();
+    const fx = Number(settings.fxUsdToCny) || 7.1;
+    const wanted = (url.searchParams.get('models') || '').split(',').map((s) => s.trim()).filter(Boolean);
+    let models = wanted;
+    if (!models.length) {
+      models = db.prepare(`
+        SELECT model FROM usage_event WHERE day LIKE ?
+        GROUP BY model ORDER BY SUM(total_tokens) DESC LIMIT 6
+      `).all(like).map((r) => r.model);
+    }
+    const out = [];
+    for (const model of models.slice(0, 12)) {
+      const t = modelTotalsOne(db, model, like);
+      if (!Number(t.events)) continue;
+      let exact = 0, estimated = 0;
+      for (const r of modelCostSplit(db, model, like)) {
+        const cny = Number(r.cost_cny) + Number(r.cost_usd) * fx;
+        if (Number(r.cost_estimated) === 0) exact += cny;
+        else estimated += cny;
+      }
+      const providers = db.prepare(`
+        SELECT DISTINCT provider FROM usage_event WHERE model = ? AND day LIKE ?
+      `).all(model, like).map((r) => r.provider);
+      const covered = providers.some((p) =>
+        (settings.subscriptions || []).some((s) => (s.covers || []).includes(p) && String(s.from) <= month && (!s.to || String(s.to) >= month)));
+      const prompt = Number(t.input_fresh) + Number(t.cache_read);
+      const cost = exact + estimated;
+      out.push({
+        model,
+        providers,
+        covered,
+        events: Number(t.events),
+        tokens: Number(t.tokens),
+        input_fresh: Number(t.input_fresh),
+        cache_read: Number(t.cache_read),
+        cache_write: Number(t.cache_write),
+        output: Number(t.output),
+        thinking: Number(t.thinking),
+        credit: Number(t.credit),
+        sessions: Number(t.sessions),
+        hit: prompt > 0 ? Number(t.cache_read) / prompt : 0,
+        thinkRatio: Number(t.output) > 0 ? Number(t.thinking) / Number(t.output) : 0,
+        exactCny: exact,
+        estimatedCny: estimated,
+        perM: Number(t.tokens) > 0 ? (cost / Number(t.tokens)) * 1e6 : 0,
+        days: modelDaySeries(db, model, like).map((d) => {
+          const p = Number(d.input_fresh) + Number(d.cache_read);
+          return { day: d.day, tokens: Number(d.tokens), hit: p > 0 ? Number(d.cache_read) / p : 0 };
+        }),
+      });
+    }
+    sendJson(res, 200, { month, models: out, settings });
+    return;
+  }
+
   if (url.pathname === '/api/report.md') {
     const month = url.searchParams.get('month');
     const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 92);

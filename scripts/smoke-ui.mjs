@@ -140,6 +140,27 @@ try {
   await page.evaluate(() => loadSummary());
   await page.waitForTimeout(500);
 
+  // 1i. 模型对比视图
+  await page.click('nav button[data-tab="compare"]');
+  await page.waitForSelector('#cmpRows tr', { timeout: 8000 });
+  const cmpRows = await page.locator('#cmpRows tr').count();
+  check('对比表渲染', cmpRows >= 2, `${cmpRows} 行`);
+  check('对比图渲染', (await page.locator('#cmpHit svg').count()) === 1 && (await page.locator('#cmpTrend polyline').count()) >= 2);
+  await page.click('#tab-compare th[data-k="hit"]');
+  await page.waitForTimeout(300);
+  const hitCol = await page.locator('#cmpRows tr td:nth-child(4)').allTextContents();
+  const hits = hitCol.map((t) => parseFloat(t));
+  check('命中率排序生效', hits.every((v, i) => i === 0 || v <= hits[i - 1]), hits.join(','));
+  const actBefore = await page.locator('#cmpChips .chip.active').count();
+  await page.locator('#cmpChips .chip.active').first().click();
+  await page.waitForTimeout(1500);
+  const actAfter = await page.locator('#cmpChips .chip.active').count();
+  check('多选联动', actAfter === actBefore - 1, `${actBefore} → ${actAfter}`);
+  await page.screenshot({ path: path.join(SHOTS, 'smoke-compare.png'), fullPage: true });
+  await page.click('nav button[data-tab="overview"]');
+  await page.evaluate(() => loadSummary());
+  await page.waitForTimeout(500);
+
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
   await page.waitForTimeout(400);
@@ -197,6 +218,13 @@ try {
   check('未计价模型列表', unpricedRows >= 1, `${unpricedRows} 行`);
 
   // 3b. 订阅固定成本全链路：添加 → 总览列示 → 删除
+  const basePrices = await (await fetch(BASE + '/api/prices')).json();
+  const curMonth = (await (await fetch(BASE + '/api/summary')).json()).month;
+  const baseMonthly = (basePrices.settings.subscriptions || [])
+    .filter((x) => x.from <= curMonth && (!x.to || x.to >= curMonth))
+    .reduce((a, x) => a + Number(x.monthlyCny), 0);
+  const expectSub = (baseMonthly + 39).toFixed(2);
+
   await page.click('#addSubBtn');
   await page.fill('#sName', '冒烟订阅');
   await page.fill('#sMonthly', '39');
@@ -206,10 +234,10 @@ try {
   const subRow = await page.locator('#subRows tr', { hasText: '冒烟订阅' }).count();
   check('订阅条目保存', subRow === 1, `${subRow} 行`);
   await page.click('nav button[data-tab="overview"]');
-  await page.waitForTimeout(800);
+  await page.waitForFunction((exp) => document.getElementById('kSubs').textContent.includes(exp), expectSub, { timeout: 15000 });
   const kSubs = await page.textContent('#kSubs');
   const kSubsTip = await page.getAttribute('#kSubs .info', 'data-tip');
-  check('总览列示订阅月费（紧凑行）', /257\.50|218\.50/.test(kSubs) && !kSubs.includes('冒烟订阅'), kSubs.slice(0, 40));
+  check('总览列示订阅月费（紧凑行）', kSubs.includes(expectSub) && !kSubs.includes('冒烟订阅'), kSubs.slice(0, 40) + ' expect ' + expectSub);
   await page.hover('#kSubs .info');
   await page.waitForFunction(() => {
     const el = document.querySelector('#kSubs .info');

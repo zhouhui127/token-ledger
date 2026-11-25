@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.0 — 2026-11-25（跨模型对比视图）
+
+- 第五视图「模型对比」：多选模型 chips（去重 model×provider 分组重复）+ 可排序对比表
+  （请求/token/命中率/thinking/费用/等价单价¥每M/订阅覆盖徽章）
+- 三张对比图：缓存命中率横条、等价单价横条（订阅覆盖=等价参考标注）、token 构成 100% 堆叠
+- 每日 token 多模型折线（12 色循环 + 图例）
+- /api/compare?month&models 聚合接口；模型深度页选择器同步去重
+- 冒烟 55/55（对比表/图/排序/多选联动）；验收 11/11
+- 测试基建：订阅基线动态计算（防探针残留）；kSubs 更新条件等待（loadSummary 含目录扫描耗时）
+
 ## v1.3.0 — 2026-11-25（DeepSeek Harness 接入）
 
 - 新增 DeepSeek Harness 适配器：~/.dsh/sessions/**/session.vN.jsonl.zstd

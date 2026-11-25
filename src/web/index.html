@@ -327,6 +327,7 @@
     <button data-tab="events">明细</button>
     <button data-tab="prices">价格表</button>
     <button data-tab="models">模型深度</button>
+    <button data-tab="compare">模型对比</button>
   </nav>
 </header>
 
@@ -588,6 +589,49 @@
           <tbody id="mSessionRows"></tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  <!-- ============ 模型对比 ============ -->
+  <section id="tab-compare" class="hidden">
+    <div class="filters">
+      <label>模型多选</label>
+      <div class="chips" id="cmpChips"></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>对比表</h2><span class="sub">点击表头排序</span></div>
+      <div class="card-b" style="padding-top:4px;overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th data-k="model">模型</th><th data-k="events" class="r">请求</th><th data-k="tokens" class="r">token</th>
+            <th data-k="hit" class="r">命中率</th><th data-k="thinkRatio" class="r">thinking</th>
+            <th data-k="cost" class="r">费用¥</th><th data-k="perM" class="r">等价单价¥/M</th><th>计价</th>
+          </tr></thead>
+          <tbody id="cmpRows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-h"><h2>缓存命中率</h2><span class="sub">cache_read / 总输入</span></div>
+        <div class="card-b chartwrap" id="cmpHit"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>等价单价 ¥/M token</h2><span class="sub">订阅覆盖=等价参考，非实付</span></div>
+        <div class="card-b chartwrap" id="cmpPrice"></div>
+      </div>
+    </div>
+    <div class="card trendcard">
+      <div class="card-h"><h2>token 构成</h2><span class="sub">100% 堆叠</span>
+        <div class="legend" id="cmpMixLegend" style="margin:0 0 0 auto"></div>
+      </div>
+      <div class="card-b chartwrap" id="cmpMix"></div>
+    </div>
+    <div class="card trendcard">
+      <div class="card-h"><h2>每日 token 趋势</h2><span class="sub">多模型折线</span>
+        <div class="legend" id="cmpTrendLegend" style="margin:0 0 0 auto"></div>
+      </div>
+      <div class="card-b chartwrap" id="cmpTrend"></div>
     </div>
   </section>
 </main>
@@ -1191,7 +1235,7 @@ async function savePrices(extraEntry) {
 async function loadModelOptions() {
   const p = state.prices || (await api('/api/prices'));
   state.prices = p;
-  const models = (p.models || []).map((m) => m.model);
+  const models = [...new Set((p.models || []).map((m) => m.model))];
   if (!state.model || !models.includes(state.model)) state.model = models[0] || '';
   $('modelSel').innerHTML = models.map((m) =>
     `<option value="${esc(m)}"${m === state.model ? ' selected' : ''}>${esc(m)}</option>`).join('');
@@ -1310,11 +1354,141 @@ function renderModelCharts(d) {
   });
 }
 
+/* ================= 模型对比 ================= */
+const MCOLORS = ['#2F6B5A', '#5B84A8', '#D9A441', '#8A6FBF', '#C0654F', '#4A9AA8', '#7A8450', '#B0567A', '#5E8F7C', '#A8763E', '#6B7FA8', '#946B8A'];
+state.cmp = { models: [], sortK: 'tokens', sortDir: -1, data: null, options: [] };
+
+async function loadCompareOptions() {
+  const p = state.prices || (await api('/api/prices'));
+  state.prices = p;
+  state.cmp.options = [...new Set((p.models || []).map((m) => m.model))].slice(0, 12);
+  if (!state.cmp.models.length) state.cmp.models = state.cmp.options.slice(0, 5);
+  state.cmp.models = state.cmp.models.filter((m) => state.cmp.options.includes(m));
+  if (!state.cmp.models.length) state.cmp.models = state.cmp.options.slice(0, 5);
+  $('cmpChips').innerHTML = state.cmp.options.map((m) =>
+    `<button class="chip${state.cmp.models.includes(m) ? ' active' : ''}" data-cm="${esc(m)}">${esc(m)}</button>`).join('');
+  $('cmpChips').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+    const m = b.dataset.cm;
+    state.cmp.models = state.cmp.models.includes(m)
+      ? state.cmp.models.filter((x) => x !== m)
+      : [...state.cmp.models, m].slice(-12);
+    loadCompareOptions().then(() => loadCompare()).catch((e) => toast(e.message));
+  }));
+}
+
+async function loadCompare() {
+  const q = new URLSearchParams();
+  if (state.month) q.set('month', state.month);
+  if (state.cmp.models.length) q.set('models', state.cmp.models.join(','));
+  const d = await api('/api/compare?' + q.toString());
+  state.cmp.data = d;
+  renderCompare();
+}
+
+function cmpSorted() {
+  const rows = [...(state.cmp.data?.models || [])];
+  const k = state.cmp.sortK;
+  const val = (r) => k === 'model' ? r.model : k === 'cost' ? r.exactCny + r.estimatedCny : Number(r[k] || 0);
+  rows.sort((a, b) => {
+    const va = val(a), vb = val(b);
+    const c = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
+    return c * state.cmp.sortDir;
+  });
+  return rows;
+}
+
+function renderCompare() {
+  const d = state.cmp.data;
+  if (!d) return;
+  const rows = cmpSorted();
+  const colorOf = (m) => MCOLORS[state.cmp.models.indexOf(m) % MCOLORS.length];
+  $('cmpRows').innerHTML = rows.map((r) => `<tr>
+    <td><span class="sw" style="background:${colorOf(r.model)};margin-right:6px"></span>${esc(r.model)}</td>
+    <td class="r num">${fmtInt(r.events)}</td>
+    <td class="r num">${fmtTok(r.tokens)}</td>
+    <td class="r num">${(r.hit * 100).toFixed(1)}%</td>
+    <td class="r num">${(r.thinkRatio * 100).toFixed(1)}%</td>
+    <td class="r num">${fmtMoney(r.exactCny + r.estimatedCny)}</td>
+    <td class="r num">${r.perM.toFixed(2)}</td>
+    <td>${r.covered ? '<span class="badge b-covered">订阅覆盖</span>' : '<span class="badge b-official">按量</span>'}</td>
+  </tr>`).join('') || '<tr><td colspan="8" class="empty">本月所选模型无数据</td></tr>';
+
+  const W = 600, rowH = 30, padL = 150, padR = 70;
+  const hbar = (el, items, fmt) => {
+    const H = Math.max(60, items.length * rowH + 10);
+    const max = Math.max(0.0001, ...items.map((i) => i.value));
+    let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+    items.forEach((it, i) => {
+      const y = i * rowH + 8;
+      const bw = (W - padL - padR) * (it.value / max);
+      svg += `<text x="${padL - 8}" y="${y + 13}" text-anchor="end" font-size="11" class="ax">${esc(it.label.length > 18 ? it.label.slice(0, 17) + '…' : it.label)}</text>`;
+      svg += `<rect x="${padL}" y="${y}" width="${Math.max(1, bw)}" height="16" rx="3" fill="${it.color}"/>`;
+      svg += `<text x="${padL + Math.max(1, bw) + 6}" y="${y + 13}" font-size="11" class="ax">${fmt(it.value)}</text>`;
+    });
+    svg += '</svg>';
+    el.innerHTML = svg;
+  };
+  hbar($('cmpHit'), rows.map((r) => ({ label: r.model, value: r.hit, color: colorOf(r.model) })), (v) => (v * 100).toFixed(1) + '%');
+  hbar($('cmpPrice'), rows.map((r) => ({ label: r.model, value: r.perM, color: colorOf(r.model) })), (v) => '¥' + v.toFixed(2));
+
+  // 100% 堆叠构成
+  const P = palette();
+  const KEYS = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const H2 = Math.max(60, rows.length * rowH + 10);
+  let svg2 = `<svg viewBox="0 0 ${W} ${H2}" style="width:100%;height:auto;display:block">`;
+  rows.forEach((r, i) => {
+    const y = i * rowH + 8;
+    const tot = Number(r.tokens) || 1;
+    let x = padL;
+    svg2 += `<text x="${padL - 8}" y="${y + 13}" text-anchor="end" font-size="11" class="ax">${esc(r.model.length > 18 ? r.model.slice(0, 17) + '…' : r.model)}</text>`;
+    for (const k of KEYS) {
+      const w = (W - padL - padR) * (Number(r[k]) / tot);
+      if (w > 0.5) {
+        svg2 += `<rect x="${x}" y="${y}" width="${w}" height="16" fill="${P[k]}"><title>${LABELS[k]} ${(Number(r[k]) / tot * 100).toFixed(1)}%</title></rect>`;
+        x += w;
+      }
+    }
+  });
+  svg2 += '</svg>';
+  $('cmpMix').innerHTML = svg2;
+  $('cmpMixLegend').innerHTML = KEYS.map((k) => `<span><i class="sw" style="background:${P[k]}"></i>${LABELS[k]}</span>`).join('');
+
+  // 每日多折线
+  const days = [...new Set(rows.flatMap((r) => r.days.map((x) => x.day)))].sort();
+  const TW = 1200, TH = 240, tl = 56, tr = 8, tt = 12, tb = 24;
+  const iw = TW - tl - tr, ih = TH - tt - tb;
+  const maxT = Math.max(1, ...rows.flatMap((r) => r.days.map((x) => x.tokens)));
+  const niceMax = niceCeil(maxT);
+  let svg3 = `<svg viewBox="0 0 ${TW} ${TH}" style="width:100%;height:auto;display:block">`;
+  for (let g = 0; g <= 4; g++) {
+    const y = tt + ih - ih * g / 4;
+    svg3 += `<line x1="${tl}" y1="${y}" x2="${TW - tr}" y2="${y}" class="gl" stroke-width="1"/>`;
+    svg3 += `<text x="${tl - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" class="ax">${fmtTok(niceMax * g / 4)}</text>`;
+  }
+  const n = days.length || 1;
+  rows.forEach((r) => {
+    const byDay = new Map(r.days.map((x) => [x.day, x.tokens]));
+    const pts = days.map((day, i) => byDay.has(day) ? [tl + iw * (i + 0.5) / n, tt + ih - ih * byDay.get(day) / niceMax] : null).filter(Boolean);
+    if (pts.length) {
+      svg3 += `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${colorOf(r.model)}" stroke-width="2"/>`;
+      pts.forEach((p) => { svg3 += `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${colorOf(r.model)}"/>`; });
+    }
+  });
+  days.forEach((day, i) => {
+    if (n <= 16 || i % 2 === 0 || i === n - 1) {
+      svg3 += `<text x="${tl + iw * (i + 0.5) / n}" y="${TH - 6}" text-anchor="middle" font-size="10" class="ax">${day.slice(8)}</text>`;
+    }
+  });
+  svg3 += '</svg>';
+  $('cmpTrend').innerHTML = svg3;
+  $('cmpTrendLegend').innerHTML = rows.map((r) => `<span><i class="sw" style="background:${colorOf(r.model)}"></i>${esc(r.model)}</span>`).join('');
+}
+
 /* ================= 导航与事件绑定 ================= */
 function switchTab(tab) {
   state.tab = tab;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  for (const t of ['overview', 'events', 'prices', 'models']) {
+  for (const t of ['overview', 'events', 'prices', 'models', 'compare']) {
     $('tab-' + t).classList.toggle('hidden', t !== tab);
   }
   if (tab === 'events') { fillEventFilters(); loadEvents().catch((e) => toast(e.message)); }
@@ -1322,7 +1496,19 @@ function switchTab(tab) {
   if (tab === 'models') {
     loadModelOptions().then(() => loadModel()).catch((e) => toast(e.message));
   }
+  if (tab === 'compare') {
+    loadCompareOptions().then(() => loadCompare()).catch((e) => toast(e.message));
+  }
 }
+
+document.querySelector('#tab-compare thead').addEventListener('click', (ev) => {
+  const th = ev.target.closest('th[data-k]');
+  if (!th) return;
+  const k = th.dataset.k;
+  if (state.cmp.sortK === k) state.cmp.sortDir *= -1;
+  else { state.cmp.sortK = k; state.cmp.sortDir = k === 'model' ? 1 : -1; }
+  renderCompare();
+});
 
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
@@ -1347,6 +1533,7 @@ $('monthSel').addEventListener('change', () => {
   state.ev.offset = 0;
   loadSummary().catch((e) => toast(e.message));
   if (state.tab === 'models') loadModel().catch((e) => toast(e.message));
+  if (state.tab === 'compare') loadCompare().catch((e) => toast(e.message));
 });
 
 $('modelSel').addEventListener('change', () => {
