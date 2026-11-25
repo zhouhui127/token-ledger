@@ -800,6 +800,24 @@ function handle(req, res, db) {
     return;
   }
 
+  if (url.pathname.startsWith('/icons/')) {
+    const name = url.pathname.slice('/icons/'.length);
+    if (!/^icon-(16|24|32|48|64|128|256)\.png$/.test(name)) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    try {
+      const buf = fs.readFileSync(path.join(HERE, 'web', 'icons', name));
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+      res.end(buf);
+    } catch {
+      res.writeHead(404);
+      res.end();
+    }
+    return;
+  }
+
   if (url.pathname === '/favicon.ico') {
     // Edge app-mode 窗口的任务栏/标签图标取 favicon；伺服多尺寸品牌 ICO 保证清晰
     const icoPath = path.join(HERE, '..', 'desktop', 'token-ledger-v2.ico');

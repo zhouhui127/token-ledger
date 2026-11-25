@@ -116,7 +116,12 @@ def main():
     os.makedirs(os.path.dirname(ico_path), exist_ok=True)
     io.open(ico_path, 'wb').write(ico)
     png(renders[256], 256, os.path.join(root, 'docs', 'icon-preview.png'))
-    print('ico:', ico_path, len(ico), 'bytes,', len(images), 'sizes')
+    # 多尺寸 PNG 供 HTML link sizes 声明：Edge app 窗口取高分辨率光栅，任务栏缩放不糊
+    icons_dir = os.path.join(root, 'src', 'web', 'icons')
+    os.makedirs(icons_dir, exist_ok=True)
+    for s in SIZES:
+        png(renders[s], s, os.path.join(icons_dir, 'icon-%d.png' % s))
+    print('ico:', ico_path, len(ico), 'bytes,', len(images), 'sizes; pngs:', icons_dir)
 
 
 if __name__ == '__main__':
