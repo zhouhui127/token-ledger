@@ -9,7 +9,14 @@
   首扫 11,092 事件 / 22.85 亿 token（deepseek-flash 主力）
 - UI 工具状态卡纳入 DeepSeek Harness；验收 10/10、冒烟 48/48
 - Trae 复核：database.db 与 Local Storage/config.db 均加密、无明文 usage 日志、
-  snapshot 仅代码快照 → 本版维持"加密不可采"状态卡；密钥提取不做（政策与脆弱性）
+  snapshot 仅代码快照 → 直采不做（密钥提取不做：政策与脆弱性）；
+  **发现代理导入通道已有数据**（source=proxy，20 条，model unknown）→ 状态卡纳入 Trae（导入通道标签）
+- 一键周报/月报 Markdown 导出（core/report-md.mjs，/api/report.md?days|month）
+- 预算告警：settings.budgetCny；超支红/pace 超 15% 黄；KPI 徽章 + 告警条
+- 本地备份/恢复：零依赖 store-zip（core/zip.mjs CRC32 校验）；/api/backup、/api/restore
+  （白名单+SQLite 魔数校验+pre-restore 副本+自动停启守护）；恢复 e2e 89,813 事件无损
+- qwen 价格正则扩别名族 ^qwen4(\.0)?-max(-preview)?$（实测日志别名漂移 qwen4-max/qwen4.0-max-preview）
+- 验收 11/11、冒烟 51/51；冒烟竞态坑：含全量重算的 POST 耗时数秒→条件等待取代固定 sleep
 
 ## v1.2.0 — 2026-11-24（便携分发包）
 

@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ADAPTERS } from './adapters/index.mjs';
 import { loadCursor, saveCursor } from './core/cursor.mjs';
@@ -35,6 +35,9 @@ import {
 } from './core/db.mjs';
 import { csvTemplate, parseImport } from './core/importer.mjs';
 import { DATA_DIR, DB_PATH } from './core/paths.mjs';
+import { buildReportMd } from './core/report-md.mjs';
+import { zipStore, zipRead } from './core/zip.mjs';
+import { closeDb } from './core/db.mjs';
 import { loadPricing, saveSettings, saveUserPrices, toCny } from './core/pricing.mjs';
 import { repriceAll } from './core/reprice.mjs';
 import { readLastSync, runSync } from './core/sync.mjs';
@@ -123,6 +126,28 @@ function buildSummary(db, month) {
   const promptTokens = totals.input_fresh + totals.cache_read;
   totals.cache_hit = promptTokens > 0 ? totals.cache_read / promptTokens : 0;
 
+  const cost = foldCost(costSplitRows(db, like), settings);
+  const subsActive = (settings.subscriptions || []).filter(
+    (s) => String(s.from) <= active && (!s.to || String(s.to) >= active),
+  );
+  const subsMonthly = subsActive.reduce((a, s) => a + Number(s.monthlyCny), 0);
+  let budget = null;
+  const budgetCny = Number(settings.budgetCny) > 0 ? Number(settings.budgetCny) : null;
+  if (budgetCny) {
+    const spent = cost.exactCny + cost.estimatedCny + subsMonthly;
+    const [by, bm] = active.split('-').map(Number);
+    const dim = new Date(by, bm, 0).getDate();
+    const elapsed = active === currentMonth() ? new Date().getDate() : dim;
+    const expected = (budgetCny * elapsed) / dim;
+    budget = {
+      monthlyCny: budgetCny,
+      spentCny: spent,
+      expectedCny: expected,
+      over: spent > budgetCny,
+      paceOver: spent > expected * 1.15,
+    };
+  }
+
   return {
     month: active,
     months,
@@ -136,15 +161,12 @@ function buildSummary(db, month) {
     models: modelTotals(db, like, 30),
     sessions: sessionTotals(db, like, 8),
     imports: listImportBatches(db, 12),
-    cost: foldCost(costSplitRows(db, like), settings),
+    cost,
     costSeries: foldDayCost(dayCostSplit(db, like), settings),
     subscriptions: settings.subscriptions || [],
-    subscriptionActive: (settings.subscriptions || []).filter(
-      (s) => String(s.from) <= active && (!s.to || String(s.to) >= active),
-    ),
-    subscriptionMonthlyCny: (settings.subscriptions || [])
-      .filter((s) => String(s.from) <= active && (!s.to || String(s.to) >= active))
-      .reduce((a, s) => a + Number(s.monthlyCny), 0),
+    subscriptionActive: subsActive,
+    subscriptionMonthlyCny: subsMonthly,
+    budget,
     unpriced: unpricedModels(db, like),
     settings,
     daemon: daemonStatus(),
@@ -190,6 +212,25 @@ function readBody(req) {
     });
     req.on('end', () => resolve(data));
     req.on('error', () => resolve(''));
+  });
+}
+
+// 二进制 body（zip 恢复用）：字符串拼接会毁字节，必须 Buffer.concat
+function readRaw(req, limit = 300e6) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let len = 0;
+    req.on('data', (c) => {
+      len += c.length;
+      if (len > limit) {
+        req.destroy();
+        reject(new Error('body 超限'));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
   });
 }
 
@@ -427,6 +468,14 @@ function handle(req, res, db) {
               return;
             }
           }
+          if (payload.settings.budgetCny !== undefined) {
+            const b = payload.settings.budgetCny;
+            patch.budgetCny = b == null || b === '' ? null : Number(b);
+            if (patch.budgetCny != null && !(patch.budgetCny > 0)) {
+              sendJson(res, 400, { error: '月预算必须是正数或留空' });
+              return;
+            }
+          }
           if (Array.isArray(payload.settings.subscriptions)) {
             for (const s of payload.settings.subscriptions) {
               if (!s || !s.id || !s.name || !(Number(s.monthlyCny) >= 0)) {
@@ -599,6 +648,97 @@ function handle(req, res, db) {
       (Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * Number(settings.fxUsdToCny || 7.1)).toFixed(6),
     ]);
     sendCsv(res, `token-report-${month}.csv`, head, body);
+    return;
+  }
+
+  if (url.pathname === '/api/report.md') {
+    const month = url.searchParams.get('month');
+    const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 92);
+    let from, to, label;
+    const today = new Date();
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      from = `${month}-01`;
+      const [y, m] = month.split('-').map(Number);
+      to = `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+      label = `月报 ${month}`;
+    } else {
+      to = iso(today);
+      from = iso(new Date(today.getTime() - (days - 1) * 86400e3));
+      label = `周报（近 ${days} 天）`;
+    }
+    const md = buildReportMd(db, { from, to, label });
+    res.writeHead(200, {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Disposition': `attachment; filename="token-ledger-${from}_${to}.md"`,
+      'Cache-Control': 'no-store',
+    });
+    res.end(md);
+    return;
+  }
+
+  if (url.pathname === '/api/backup') {
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      const entries = [];
+      for (const name of ['usage.db', 'settings.json', 'prices.user.json', 'cursor.json']) {
+        const p = path.join(DATA_DIR, name);
+        if (fs.existsSync(p)) entries.push({ name, buf: fs.readFileSync(p) });
+      }
+      const zip = zipStore(entries);
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="token-ledger-backup-${stamp}.zip"`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(zip);
+    } catch (err) {
+      sendJson(res, 500, { error: String(err?.message || err) });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/restore' && req.method === 'POST') {
+    readRaw(req)
+      .then((buf) => {
+        let entries;
+        try {
+          entries = zipRead(buf);
+        } catch (err) {
+          sendJson(res, 400, { error: `备份包无效: ${err.message}` });
+          return;
+        }
+        const allow = ['usage.db', 'settings.json', 'prices.user.json', 'cursor.json'];
+        const names = entries.map((e) => e.name);
+        if (!names.includes('usage.db') || names.some((n) => !allow.includes(n))) {
+          sendJson(res, 400, { error: '备份包条目不在白名单（需含 usage.db）' });
+          return;
+        }
+        const dbEntry = entries.find((e) => e.name === 'usage.db');
+        if (dbEntry.buf.subarray(0, 15).toString('utf8') !== 'SQLite format 3') {
+          sendJson(res, 400, { error: 'usage.db 不是有效 SQLite 文件' });
+          return;
+        }
+        try {
+          // 停守护 → 释放本进程句柄 → 留 pre-restore 副本 → 换文件 → 重开 → 恢复守护
+          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'off'], { cwd: path.join(HERE, '..') });
+          closeDb();
+          for (const name of ['usage.db', 'settings.json']) {
+            const p = path.join(DATA_DIR, name);
+            if (fs.existsSync(p)) fs.copyFileSync(p, p + '.pre-restore');
+          }
+          for (const e of entries) fs.writeFileSync(path.join(DATA_DIR, e.name), e.buf);
+          openDb();
+          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'on'], { cwd: path.join(HERE, '..') });
+          sendJson(res, 200, { ok: true, restored: names });
+        } catch (err) {
+          openDb();
+          sendJson(res, 500, { error: `恢复失败（旧库副本在 *.pre-restore）: ${err.message}` });
+        }
+      })
+      .catch((err) => sendJson(res, 400, { error: String(err.message || err) }));
     return;
   }
 

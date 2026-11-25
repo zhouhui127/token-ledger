@@ -125,6 +125,21 @@ try {
   await page.click('nav button[data-tab="overview"]');
   await page.waitForTimeout(500);
 
+  // 1h. 周报/备份/预算
+  const md = await (await fetch(BASE + '/api/report.md?days=7')).text();
+  check('周报 Markdown 生成', md.includes('# Token Ledger') && md.includes('## 费用三层') && md.includes('## 分工具'));
+  const bk = await (await fetch(BASE + '/api/backup')).arrayBuffer();
+  check('备份 zip 魔数', new Uint8Array(bk)[0] === 0x50 && new Uint8Array(bk)[1] === 0x4b, `${bk.byteLength} bytes`);
+  await fetch(BASE + '/api/prices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { budgetCny: 1 } }) });
+  await page.click('nav button[data-tab="overview"]');
+  await page.evaluate(() => loadSummary());
+  await page.waitForTimeout(800);
+  const alertsTxt = await page.textContent('#alerts');
+  check('预算超支告警', alertsTxt.includes('超预算'), alertsTxt.slice(0, 40));
+  await fetch(BASE + '/api/prices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { budgetCny: null } }) });
+  await page.evaluate(() => loadSummary());
+  await page.waitForTimeout(500);
+
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
   await page.waitForTimeout(400);
@@ -187,7 +202,7 @@ try {
   await page.fill('#sMonthly', '39');
   await page.fill('#sFrom', '2026-11');
   await page.click('#sSave');
-  await page.waitForTimeout(1800);
+  await page.locator('#subRows tr', { hasText: '冒烟订阅' }).waitFor({ timeout: 20000 });
   const subRow = await page.locator('#subRows tr', { hasText: '冒烟订阅' }).count();
   check('订阅条目保存', subRow === 1, `${subRow} 行`);
   await page.click('nav button[data-tab="overview"]');
@@ -196,16 +211,20 @@ try {
   const kSubsTip = await page.getAttribute('#kSubs .info', 'data-tip');
   check('总览列示订阅月费（紧凑行）', /257\.50|218\.50/.test(kSubs) && !kSubs.includes('冒烟订阅'), kSubs.slice(0, 40));
   await page.hover('#kSubs .info');
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('#kSubs .info'), '::after').content !== 'none', { timeout: 4000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector('#kSubs .info');
+    if (!el) return false;
+    return getComputedStyle(el, '::after').content.includes('冒烟订阅');
+  }, { timeout: 10000 });
   const kSubsTipShown = await page.evaluate(() =>
     getComputedStyle(document.querySelector('#kSubs .info'), '::after').content);
-  check('订阅感叹号悬浮显示明细', (kSubsTip || '').includes('冒烟订阅') && kSubsTipShown !== 'none', (kSubsTip || '').slice(0, 30));
+  check('订阅感叹号悬浮显示明细', kSubsTipShown.includes('冒烟订阅'), kSubsTipShown.slice(0, 30));
   await page.mouse.move(10, 10);
   await page.click('nav button[data-tab="prices"]');
   await page.waitForTimeout(800);
   // 按行定位删除按钮：基线订阅存在时 first() 会误删第一行
   await page.locator('#subRows tr', { hasText: '冒烟订阅' }).locator('[data-delsub]').click();
-  await page.waitForTimeout(1800);
+  await page.locator('#subRows tr', { hasText: '冒烟订阅' }).waitFor({ state: 'detached', timeout: 20000 });
   const subGone = await page.locator('#subRows tr', { hasText: '冒烟订阅' }).count();
   check('订阅删除恢复', subGone === 0);
   const subBaseline = await page.locator('#subRows tr', { hasText: 'Coding Plan Pro' }).count();

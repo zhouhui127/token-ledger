@@ -367,6 +367,10 @@
           <button class="chip active" data-m="token">token</button>
           <button class="chip" data-m="cost">费用¥</button>
         </div>
+        <div class="chips">
+          <button class="btn" id="repWeek">导出周报</button>
+          <button class="btn" id="repMonth">导出月报</button>
+        </div>
         <div class="chips" id="trendChips"></div>
       </div>
       <div class="card-b chartwrap" id="trendWrap"></div>
@@ -447,6 +451,7 @@
           <div class="field"><label>USD → CNY 汇率</label><input type="number" step="0.01" id="setFx"></div>
           <div class="field"><label>汇率设定日期</label><input type="text" id="setFxDate" disabled></div>
           <div class="field"><label class="oneline">WorkBuddy credit → CNY 系数<span class="info" tabindex="0" data-tip="WorkBuddy（腾讯 CodeBuddy 系）按 credit 真实计费。默认系数 0.048 来自官方加量包面值 10,000 credits=¥480（codebuddy.cn/pricing）；不同 pack 折合 0.046–0.049/credit，可按你的实际购买价修改。留空 = 不折算，credit 单独展示。">!</span></label><input type="number" step="0.0001" id="setCredit" placeholder="留空 = 不折算"></div>
+          <div class="field"><label class="oneline">月预算 ¥（留空=不告警）<span class="info" tabindex="0" data-tip="口径=精确+估算+订阅月费。超预算红色告警；按今日进度预期超 15% 黄色 pace 告警。">!</span></label><input type="number" step="1" id="setBudget" placeholder="如 500"></div>
           <div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="setSave" style="width:100%">保存设置并重算</button></div>
         </div>
       </div>
@@ -474,6 +479,17 @@
             <button class="btn primary" id="sSave">保存订阅</button>
             <button class="btn" id="sCancel">取消</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-h"><h2>数据备份 / 恢复</h2><span class="sub">zip 含 usage.db + 设置 + 价格覆盖 + 游标，仅本机流转</span></div>
+      <div class="card-b">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn primary" id="backupBtn">下载备份 zip</button>
+          <label class="btn" style="cursor:pointer">选择备份恢复<input type="file" id="restoreFile" accept=".zip" style="display:none"></label>
+          <span class="hint" style="margin:0">恢复前自动留 *.pre-restore 副本；恢复会重启守护进程</span>
         </div>
       </div>
     </div>
@@ -695,6 +711,11 @@ function renderAlerts(s) {
   if (s.settings && s.settings.creditToCny == null && Number(s.cost && s.cost.credit) > 0) {
     items.push(`<div class="alert warn">◈ WorkBuddy 以 credit 真实计费（本月 ${Number(s.cost.credit).toFixed(2)}），单位待确认，未折算进 ¥ 合计。<a data-goto="prices">设置折算系数 →</a></div>`);
   }
+  if (s.budget && s.budget.over) {
+    items.push(`<div class="alert bad">● 本月支出 ${fmtMoney(s.budget.spentCny)} 已超预算 ${fmtMoney(s.budget.monthlyCny)}（含订阅月费）</div>`);
+  } else if (s.budget && s.budget.paceOver) {
+    items.push(`<div class="alert warn">⚠ 消耗 pace 超支：按今日进度预期 ${fmtMoney(s.budget.expectedCny)}，实际 ${fmtMoney(s.budget.spentCny)}（预算 ${fmtMoney(s.budget.monthlyCny)}/月）</div>`);
+  }
   const ls = s.lastSync;
   if (ls) {
     const errs = (ls.results || []).filter((r) => r.error);
@@ -730,7 +751,8 @@ function renderKpis(s) {
   $('kFx').textContent = '汇率 ' + fx;
   $('kCost').innerHTML = fmtMoney(c.exactCny + c.estimatedCny);
   $('kCostSub').innerHTML = `精确 <b>${fmtMoney(c.exactCny)}</b> · 估算 <b>${fmtMoney(c.estimatedCny)}</b>` +
-    (c.unpricedEvents ? ` · <span style="color:var(--bad-ink)">待确认 ${fmtInt(c.unpricedEvents)} 条</span>` : '');
+    (c.unpricedEvents ? ` · <span style="color:var(--bad-ink)">待确认 ${fmtInt(c.unpricedEvents)} 条</span>` : '') +
+    (s.budget ? ` · <span style="color:${s.budget.over ? 'var(--bad-ink)' : s.budget.paceOver ? 'var(--warn-ink)' : 'var(--muted)'}">预算 ${fmtMoney(s.budget.monthlyCny)} 已用 ${fmtMoney(s.budget.spentCny)}</span>` : '');
   const subsActive = s.subscriptionActive || [];
   $('kSubs').innerHTML = Number(s.subscriptionMonthlyCny) > 0
     ? `订阅固定成本 <b class="num">${fmtMoney(s.subscriptionMonthlyCny)}</b>/月<span class="info" tabindex="0" data-tip="${esc(subsActive.map((x) => x.name + ' ' + fmtMoney(x.monthlyCny) + '/月').join('；') + '。订阅制模型无按量单价，月费属固定成本，不含在上方 token 估算合计内；明细与编辑见价格表页。')}">!</span>`
@@ -836,9 +858,8 @@ function showTip(ev, html) {
 }
 function hideTip() { $('tip').style.display = 'none'; }
 
-const SCOPE_ORDER = ['claude-code', 'workbuddy', 'openclaw', 'minimax-code', 'zcode', 'deepseek-harness'];
+const SCOPE_ORDER = ['claude-code', 'workbuddy', 'openclaw', 'minimax-code', 'zcode', 'deepseek-harness', 'trae'];
 const OUT_OF_SCOPE = [
-  { id: 'trae', name: 'Trae', note: '暂不做 · DB 加密' },
   { id: 'doubao', name: '豆包', note: '排除 · 无本地 token 日志' },
   { id: 'zhipu', name: '智谱清言', note: '排除 · 无本地 token 日志' },
 ];
@@ -888,6 +909,11 @@ function renderTools(s) {
     if (p && Number(p.events) > 0) rows.push(dataRow(p, tag));
     else if (a.found) rows.push(statusRow(a, 'nodata'));
     else if (inScope) rows.push(statusRow(a, 'missing'));
+  }
+  // 有数据但无适配器的 provider（如 Trae 代理导入通道）：补数据行
+  for (const p of (s.providers || [])) {
+    if (ordered.some((a) => a.id === p.provider)) continue;
+    if (Number(p.events) > 0) rows.push(dataRow(p, '<span class="tag">导入通道</span>'));
   }
   for (const o of OUT_OF_SCOPE) {
     rows.push(`<div class="toolrow muted">
@@ -1037,6 +1063,7 @@ async function loadPrices() {
   $('setFx').value = p.settings.fxUsdToCny;
   $('setFxDate').value = p.settings.fxDate || '';
   $('setCredit').value = p.settings.creditToCny == null ? '' : p.settings.creditToCny;
+  $('setBudget').value = p.settings.budgetCny == null ? '' : p.settings.budgetCny;
   renderPriceTable(p);
   renderUnpricedPrices(p);
   renderSubs(p);
@@ -1371,17 +1398,41 @@ $('evExport').addEventListener('click', () => {
   window.open('/api/events.csv?' + q.toString(), '_blank');
 });
 
+$('repWeek').addEventListener('click', () => window.open('/api/report.md?days=7', '_blank'));
+$('repMonth').addEventListener('click', () => window.open('/api/report.md?month=' + encodeURIComponent(state.month), '_blank'));
+$('backupBtn').addEventListener('click', () => window.open('/api/backup', '_blank'));
+$('restoreFile').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  if (!confirm(`恢复备份「${file.name}」？\n当前库会先留 *.pre-restore 副本；守护进程将重启。`)) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const r = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: buf });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('恢复完成：' + j.restored.join(', '));
+    await loadSummary();
+    if (state.tab === 'prices') await loadPrices();
+  } catch (err) {
+    toast('恢复失败：' + err.message);
+  }
+});
+
 $('setSave').addEventListener('click', async () => {
   const fx = Number($('setFx').value);
   if (!(fx > 0)) return toast('汇率必须是正数');
   const creditRaw = $('setCredit').value.trim();
   const creditToCny = creditRaw === '' ? null : Number(creditRaw);
   if (creditToCny != null && !(creditToCny > 0)) return toast('credit 折算系数必须是正数或留空');
+  const budgetRaw = $('setBudget').value.trim();
+  const budgetCny = budgetRaw === '' ? null : Number(budgetRaw);
+  if (budgetCny != null && !(budgetCny > 0)) return toast('月预算必须是正数或留空');
   try {
     const out = await api('/api/prices', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ settings: { fxUsdToCny: fx, creditToCny } }),
+      body: JSON.stringify({ settings: { fxUsdToCny: fx, creditToCny, budgetCny } }),
     });
     toast(`设置已保存，重算 ${fmtInt(out.reprice.total)} 条`);
     await loadPrices();

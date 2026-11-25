@@ -18,7 +18,7 @@
     },
     {
       "id": "qwen4-max-preview-ref",
-      "match": "^qwen4\\.0-max-preview",
+      "match": "^qwen4(\\.0)?-max(-preview)?$",
       "currency": "CNY",
       "input": 10,
       "output": 30,

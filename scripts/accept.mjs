@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/core/db.mjs';
 import { openReadonlyCopy } from '../src/core/sqlite-copy.mjs';
 import { estimateCost, matchPrice, loadPricing } from '../src/core/pricing.mjs';
+import { zipStore, zipRead } from '../src/core/zip.mjs';
+import { buildReportMd } from '../src/core/report-md.mjs';
 
 const results = [];
 function record(tool, status, message) {
@@ -254,7 +256,20 @@ function checkHarness() {
   );
 }
 
+function checkReportZip() {
+  const entries = [
+    { name: 'a.txt', buf: Buffer.from('hello 备份') },
+    { name: 'b.bin', buf: Buffer.from([0, 1, 2, 255]) },
+  ];
+  const back = zipRead(zipStore(entries));
+  const okZip = back.length === 2 && back[0].buf.equals(entries[0].buf) && back[1].buf.equals(entries[1].buf);
+  const md = buildReportMd(openDb(), { from: '2026-11-01', to: '2026-11-30', label: '月报 2026-11' });
+  const okMd = md.includes('# Token Ledger') && md.includes('## 费用三层') && md.includes('## 分工具');
+  record('周报/备份zip', okZip && okMd ? 'PASS' : 'FAIL', `zip roundtrip ${okZip}；md 章节 ${okMd}`);
+}
+
 console.log('token-dashboard 适配器验收\n');
+checkReportZip();
 checkLauncher();
 checkHarness();
 checkOpenClaw();

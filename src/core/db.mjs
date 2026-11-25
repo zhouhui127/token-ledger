@@ -66,6 +66,17 @@ function migrate(db) {
   if (version < 4) setMeta(db, 'schema_version', '4');
 }
 
+export function closeDb() {
+  if (cached) {
+    try {
+      cached.close();
+    } catch {
+      // 已关闭
+    }
+    cached = null;
+  }
+}
+
 export function openDb() {
   if (cached) return cached;
   fs.mkdirSync(DATA_DIR, { recursive: true });

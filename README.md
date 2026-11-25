@@ -15,7 +15,7 @@
 | MiniMax Code | `~/.minimax/v2/sessions/YYYY/MM/DD/*/messages.jsonl` | ✅ 已接入 |
 | DeepSeek Harness | `~/.dsh/sessions/**/session.vN.jsonl.zstd`（多帧追加） | ✅ 已接入 |
 | ZCode | `~/.zcode/cli/db/db.sqlite`（model_usage 表） | ✅ 适配器就绪（首用自动入库） |
-| Trae | DB 加密（SQLCipher），暂不做 | ⏸ 裁决暂不做 |
+| Trae | DB 加密不可直采；**代理导入通道**（source=proxy，model 可能 unknown） | ✅ 导入通道 |
 | 豆包 / 智谱清言 | 消费级客户端无本地 token 日志 | ❌ 裁决排除 |
 | （范围外）Kimi Code / Codex CLI | 适配器保留，UI 标"范围外" | 数据保留 |
 
@@ -77,6 +77,10 @@ npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
 - **价格表**：汇率与 credit 系数、订阅固定成本管理、生效价格表编辑、未计价模型一键补价
 - **模型深度**：模型选择、缓存命中率趋势线、thinking 占比、会话成本排行
 - 深/浅双主题（localStorage 持久化，默认跟随系统）
+- **周报/月报导出**：Markdown 一键下载（总览/费用三层/分工具/Top 模型/每日/异常待办）
+- **预算告警**：月预算（口径=精确+估算+订阅月费），超支红告警、pace 超 15% 黄告警
+- **本地备份/恢复**：zip（usage.db+设置+价格覆盖+游标，零依赖 store-zip）；恢复前自动留
+  `*.pre-restore` 副本，恢复过程自动停/启守护
 
 ## 已知限制
 
