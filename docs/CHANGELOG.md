@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.5.1 — 2026-11-27（原生桌面挂件替换 Edge 小窗）
+
+- 用户反馈 Edge app-mode 小窗形态不对 → 改为**原生 WinForms 挂件**（C#，Windows 自带 csc 编译，零第三方依赖）：
+  无边框圆角卡片、鼠标穿透(WS_EX_TRANSPARENT)、不抢焦点(WS_EX_NOACTIVATE)、不占任务栏(WS_EX_TOOLWINDOW)、
+  右上角贴边、60s 轮询刷新；两个桌面快捷方式：穿透版 / 可点版(点击开主看板)
+- 服务端新增 /api/mini.txt（key=value 纯文本）供挂件读取，免 .NET 侧 JSON 解析
+- 关键坑：**DPI-aware 进程里 pt 字号已随 DPI 放大，不能再乘 scale**（否则文字双倍溢出）；
+  TransparencyKey 与抗锯齿文本相撞出品红边纹 → 改用 Region 裁圆角（无键控）
+- 无清单 exe 才能 SetProcessDPIAware 成功（PowerShell 宿主有清单声明 → 200% 下文字糊/尺寸减半）
+- 移除 Edge 小窗实现（launch-mini/position-mini/7790 第二监听），保留 /mini 网页迷你页
+
 ## v1.5.0 — 2026-11-27（每日维度 + 桌面悬浮小窗）
 
 - 每日维度：/api/day（当日四分+分工具+24h分布+分模型+费用）、/api/range（任意区间汇总）、

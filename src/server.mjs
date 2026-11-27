@@ -761,6 +761,50 @@ function handle(req, res, db) {
     return;
   }
 
+  if (url.pathname === '/api/mini.txt') {
+    // 挂件用纯文本载荷（key=value），避免 .NET Framework 侧解析 JSON
+    const now = Date.now();
+    let payload = miniCache && now - miniCache.at < 15000 ? miniCache.payload : null;
+    if (!payload) {
+      const { settings } = loadPricing();
+      const today = todayIso();
+      const yesterday = shiftDays(today, -1);
+      const t = dayTotalsFor(db, today);
+      const y = dayTotalsFor(db, yesterday);
+      payload = {
+        today,
+        updatedAt: now,
+        totals: t,
+        yesterday: { totals: y },
+        deltaPct: Number(y.tokens) > 0 ? (Number(t.tokens) - Number(y.tokens)) / Number(y.tokens) : null,
+        hours: dayByHour(db, today),
+        providers: dayByProvider(db, today).slice(0, 3),
+        cost: foldCost(dayCostRows(db, today), settings),
+        settings: { fxUsdToCny: settings.fxUsdToCny },
+      };
+      miniCache = { at: now, payload };
+    }
+    const t = payload.totals;
+    const c = payload.cost;
+    const lines = [
+      'tokens=' + (Number(t.tokens) || 0),
+      'input=' + (Number(t.input_fresh) || 0),
+      'cache=' + (Number(t.cache_read) || 0),
+      'write=' + (Number(t.cache_write) || 0),
+      'output=' + (Number(t.output) || 0),
+      'events=' + (Number(t.events) || 0),
+      'delta=' + (payload.deltaPct == null ? '' : Number(payload.deltaPct)),
+      'yest=' + (Number(payload.yesterday.tokens) || 0),
+      'exact=' + (Number(c.exactCny) || 0),
+      'est=' + (Number(c.estimatedCny) || 0),
+      'date=' + payload.today,
+      'time=' + new Date(payload.updatedAt).toTimeString().slice(0, 8),
+    ];
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(lines.join('\n'));
+    return;
+  }
+
   if (url.pathname === '/api/mini') {
     const now = Date.now();
     if (miniCache && now - miniCache.at < 30000) {
@@ -1027,22 +1071,6 @@ export function startServer({ port = 7788, open = true, syncOnStart = true } = {
     console.log(`数据库: ${DB_PATH}`);
     console.log('Ctrl+C 退出\n');
     if (open) openBrowser(url);
-  });
-
-  // 小窗专用端口（同进程同路由）：与主窗口不同 origin，Chromium 才会开独立 app 窗而非并入主窗
-  const miniPort = Number(process.env.TOKEN_DASHBOARD_MINI_PORT || port + 1);
-  const miniServer = http.createServer((req, res) => {
-    try {
-      handle(req, res, db);
-    } catch (err) {
-      sendJson(res, 500, { error: String(err?.message || err) });
-    }
-  });
-  miniServer.on('error', (err) => {
-    if (err.code !== 'EADDRINUSE') console.error(`小窗端口 ${miniPort} 监听失败: ${err.message}`);
-  });
-  miniServer.listen(miniPort, '127.0.0.1', () => {
-    console.log(`悬浮小窗端口: http://127.0.0.1:${miniPort}/mini`);
   });
 
   return server;
