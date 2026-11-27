@@ -3,9 +3,9 @@
 // 数据：http://127.0.0.1:7789/api/mini.txt（key=value 纯文本，免 JSON 依赖）
 //   设置行 enabled / topmost / size 由服务端下发，挂件每 30s 自应用（改设置无需重启）
 //
-// 透明实现：TransparencyKey 色键（角外整片键色→透明）+ 卡片硬边填充（关抗锯齿，
-//   否则边缘像素是键色与卡片色的混合值，既不等于键色也不等于卡片色 → 留一圈光晕）。
+// 透明实现：窗口形状交给 Win32 原生圆角区域 CreateRoundRectRgn（角外由 OS 裁掉 → 透明、无光晕）。
 // 注：本机 CreateDIBSection 恒返回 0（逐像素 alpha 不可用），故卡片本体为实心而非半透明。
+// GDI+ 圆弧角度以 3 点钟为 0°、顺时针递增：左上 180°、右上 270°、右下 0°、左下 90°（各扫 90°）
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -51,6 +51,9 @@ internal sealed class WidgetForm : Form
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int w, int h);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref RECT r, uint c);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] static extern bool ShellExecute(IntPtr h, string op, string file, string par, string dir, int show);
@@ -123,21 +126,15 @@ internal sealed class WidgetForm : Form
         SetWindowLong(Handle, GWL_EXSTYLE, style);
     }
 
-    /// Region 裁剪出圆角：窗口形状由 OS 裁剪 → 圆角外完全透明，且没有色键抗锯齿光晕。
-    /// 必须在句柄创建后（Shown）按最终物理尺寸构建，否则与客户区坐标空间错位会切出斜边。
+    /// 窗口形状用 Win32 原生圆角区域（设备像素）：角外由 OS 裁掉 → 真正透明且无色键光晕
     void ApplyRegion()
     {
         int w = ClientSize.Width, h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
-        GraphicsPath path = new GraphicsPath();
-        float r = 16 * scale;
-        float d = r * 2;
-        path.AddArc(0, 0, d, d, 90, 90);
-        path.AddArc(w - d, 0, d, d, 270, 90);
-        path.AddArc(w - d, h - d, d, d, 0, 90);
-        path.AddArc(0, h - d, d, d, 180, 90);
-        path.CloseFigure();
-        Region = new Region(path);
+        int r = (int)(16 * scale);
+        IntPtr hrgn = CreateRoundRectRgn(0, 0, w, h, r * 2, r * 2);
+        if (hrgn == IntPtr.Zero) return;
+        if (SetWindowRgn(Handle, hrgn, true) == 0) DeleteObject(hrgn);   // 成功后区域归系统所有
     }
 
     void DockTopRight()
@@ -481,16 +478,27 @@ internal sealed class WidgetForm : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         g.Clear(Color.FromArgb(26, 30, 26));
         DrawContent(g, ClientSize.Width, ClientSize.Height);
+        try
+        {
+            using (Bitmap shot = new Bitmap(ClientSize.Width, ClientSize.Height))
+            {
+                DrawToBitmap(shot, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
+                shot.Save(Path.Combine(Path.GetTempPath(), "tl-widget-paint.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        catch { }
     }
 
+    /// 圆角矩形路径：GDI+ 角度以 3 点钟方向为 0°、顺时针递增（y 向下）。
+    /// 四个角依次：左上 180°→270°、右上 270°→360°、右下 0°→90°、左下 90°→180°。
     static GraphicsPath RoundedPath(RectangleF r, float radius)
     {
         GraphicsPath p = new GraphicsPath();
         float d = radius * 2;
-        p.AddArc(r.X, r.Y, d, d, 90, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 180, 90);
+        p.AddArc(r.X, r.Y, d, d, 180, 90);                 // 左上
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);         // 右上
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);   // 右下
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);          // 左下
         p.CloseFigure();
         return p;
     }
