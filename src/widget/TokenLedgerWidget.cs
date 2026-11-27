@@ -258,9 +258,10 @@ internal sealed class WidgetForm : Form
 
         // ── 大数字
         float bigSize = mode == "small" ? 20f : mode == "medium" ? 26f : 30f;
-        using (Font fBig = FitFont(g, FmtTok(tokens), w - pad * 2 - 26 * s, bigSize, FontStyle.Bold))
+        float bigMaxW = mode == "small" ? 168 * s : w - pad * 2 - 26 * s;
+        using (Font fBig = FitFont(g, FmtTok(tokens), bigMaxW, bigSize, FontStyle.Bold))
         using (SolidBrush b = new SolidBrush(ink))
-            g.DrawString(FmtTok(tokens), fBig, b, pad, mode == "small" ? 26 * s : mode == "medium" ? 30 * s : 34 * s);
+            g.DrawString(FmtTok(tokens), fBig, b, pad, mode == "small" ? 22 * s : mode == "medium" ? 30 * s : 34 * s);
 
         // ── 环比
         string deltaTxt;
@@ -277,13 +278,12 @@ internal sealed class WidgetForm : Form
             deltaTxt = "暂无用量（昨日 " + FmtTok(GetD("yest")) + "）";
         }
         float deltaY = mode == "medium" ? 74 * s : 82 * s;
-        using (Font fSmall = FitFont(g, deltaTxt, mode == "small" ? 100 * s : w - pad * 2, mode == "small" ? 8f : 9.5f, FontStyle.Regular))
+        using (Font fSmall = FitFont(g, deltaTxt, mode == "small" ? 168 * s : w - pad * 2, mode == "small" ? 8f : 9.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(deltaCol))
         {
             if (mode == "small")
             {
-                SizeF sz = g.MeasureString(deltaTxt, fSmall);
-                g.DrawString(deltaTxt, fSmall, b, w - pad - sz.Width, 44 * s);   // 与大数同行右对齐
+                g.DrawString(deltaTxt, fSmall, b, pad, 52 * s);   // 大数下方（左列）
             }
             else
             {
@@ -292,7 +292,7 @@ internal sealed class WidgetForm : Form
         }
 
         // ── 四分占比条
-        float barY = mode == "small" ? 58 * s : mode == "medium" ? 92 * s : 100 * s;
+        float barY = mode == "small" ? 84 * s : mode == "medium" ? 92 * s : 100 * s;
         float barH = mode == "small" ? 7 * s : mode == "medium" ? 9 * s : 10 * s;
         float x = pad, bw = w - pad * 2;
         for (int i = 0; i < 4; i++)
@@ -307,41 +307,54 @@ internal sealed class WidgetForm : Form
 
         if (mode == "small")
         {
-            // 小窗：24h 迷你图（无标签）+ 费用 + 更新时间
-            float miniTop = 72 * s, miniH = 26 * s;
-            double miniMax = 1; int miniPeak = -1;
-            for (int i = 0; i < hours.Count; i++)
-                if (hours[i].Value > miniMax) { miniMax = hours[i].Value; miniPeak = hours[i].Key; }
-            using (Pen pMini = new Pen(Color.FromArgb(52, 78, 68), Math.Max(1f, s)))
-                g.DrawLine(pMini, pad, miniTop + miniH, w - pad, miniTop + miniH);
-            float miniColW = (w - pad * 2) / 24f;
-            for (int hr = 0; hr < 24; hr++)
+            // 小窗右侧：近 5 小时曲线（左列为大数/环比/占比条）
+            float cx0 = pad + 176 * s, cx1 = w - pad;
+            float cy0 = 20 * s, cy1 = 72 * s;
+            int nowHour = DateTime.Now.Hour;
+            double[] pts = new double[5];
+            for (int i = 0; i < 5; i++)
             {
+                int hr = nowHour - 4 + i;
                 double v = 0;
-                for (int i = 0; i < hours.Count; i++) if (hours[i].Key == hr) v = hours[i].Value;
-                float bh = (float)(v / miniMax * miniH);
-                if (bh > 0)
-                {
-                    using (SolidBrush b = new SolidBrush(hr == miniPeak ? Color.FromArgb(110, 150, 195) : Color.FromArgb(62, 104, 142)))
-                        g.FillRectangle(b, pad + miniColW * hr + 0.5f, miniTop + miniH - bh, Math.Max(1.5f, miniColW - 1), bh);
-                }
+                for (int k = 0; k < hours.Count; k++) if (hours[k].Key == hr) v = hours[k].Value;
+                pts[i] = v;
             }
-            if (miniPeak >= 0)
+            double cmax = 0.0001;
+            for (int i = 0; i < 5; i++) if (pts[i] > cmax) cmax = pts[i];
+            using (Pen pFrame = new Pen(Color.FromArgb(40, 60, 52), Math.Max(1f, s)))
+                g.DrawLine(pFrame, cx0, cy1, cx1, cy1);
+            using (Font fLab = new Font("Segoe UI", 7f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(faint))
+                g.DrawString("近5小时", fLab, b, cx0, cy1 + 3 * s);   // 图下方，避免与日期重叠
+            List<PointF> line = new List<PointF>();
+            for (int i = 0; i < 5; i++)
             {
-                using (Font fPk = new Font("Segoe UI", 7f, FontStyle.Regular))
-                using (SolidBrush b = new SolidBrush(faint))
-                    g.DrawString("峰值 " + miniPeak + "时", fPk, b, w - pad - 40 * s, miniTop - 9 * s);
+                float px = cx0 + (cx1 - cx0) * i / 4f;
+                float py = cy1 - (float)(pts[i] / cmax) * (cy1 - cy0 - 4 * s);
+                line.Add(new PointF(px, py));
+            }
+            // 面积填充 + 折线 + 端点
+            if (line.Count == 5)
+            {
+                GraphicsPath area = new GraphicsPath();
+                area.AddCurve(line.ToArray(), 0.5f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(38, 47, 107, 90)))
+                    g.FillPath(b, area);
+                using (Pen pLine = new Pen(Color.FromArgb(47, 107, 90), Math.Max(1.4f, s)))
+                    g.DrawCurve(pLine, line.ToArray(), 0.5f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(47, 107, 90)))
+                    g.FillEllipse(b, line[4].X - 2.5f * s, line[4].Y - 2.5f * s, 5 * s, 5 * s);
             }
             string costTxt = "费用 " + cost.ToString("C2");
             using (Font fC = FitFont(g, costTxt, w - pad * 2 - 80 * s, 8f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(muted))
-                g.DrawString(costTxt, fC, b, pad, 112 * s);
+                g.DrawString(costTxt, fC, b, pad, 104 * s);
             using (Font fU = new Font("Segoe UI", 7.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(faint))
             {
                 string upd = "更新 " + Get("time");
                 SizeF sz = g.MeasureString(upd, fU);
-                g.DrawString(upd, fU, b, w - pad - sz.Width, 113 * s);
+                g.DrawString(upd, fU, b, w - pad - sz.Width, 105 * s);
             }
             return;
         }
