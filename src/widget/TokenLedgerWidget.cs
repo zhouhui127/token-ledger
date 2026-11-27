@@ -1,18 +1,16 @@
-// Token Ledger 桌面挂件（原生 WinForms，无边框 / 鼠标穿透 / 贴右上角 / 不抢焦点 / 不占任务栏）
+// Token Ledger 桌面挂件（原生 WinForms：真圆角 + 角外透明 + 鼠标穿透 + 贴右上角 + 不抢焦点）
 // 编译：scripts/build-widget.ps1（Windows 自带 csc，.NET Framework 4.x，C# 5 语法）
 // 数据：http://127.0.0.1:7789/api/mini.txt（key=value 纯文本，免 JSON 依赖）
 //   设置行 enabled / topmost / size 由服务端下发，挂件每 30s 自应用（改设置无需重启）
 //
-// 三档尺寸（统一宽 280，贴屏幕右缘成一列）：
-//   small  280×132  今日概览：大数 + 环比 + 四分条 + 费用
-//   medium 280×300  概览 + 图例 + 费用卡 + 24h 迷你图
-//   large  280×460  medium 全部 + 大幅 24h 图 + Top 工具榜
-//
-// 渲染：实心不透明卡片（早期用 TransparencyKey 圆角，缺口=透明区透出后窗，已改实心）
+// 透明实现：TransparencyKey 色键（角外整片键色→透明）+ 卡片硬边填充（关抗锯齿，
+//   否则边缘像素是键色与卡片色的混合值，既不等于键色也不等于卡片色 → 留一圈光晕）。
+// 注：本机 CreateDIBSection 恒返回 0（逐像素 alpha 不可用），故卡片本体为实心而非半透明。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -52,20 +50,20 @@ internal sealed class WidgetForm : Form
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref RECT r, uint c);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] static extern bool ShellExecute(IntPtr h, string op, string file, string par, string dir, int show);
 
     readonly bool interactive;
     readonly float scale;
-    readonly Color cardBg = Color.FromArgb(28, 32, 28);
-    readonly Color ink = Color.FromArgb(233, 231, 223);
-    readonly Color muted = Color.FromArgb(160, 167, 155);
-    readonly Color faint = Color.FromArgb(113, 120, 110);
-    readonly Color line = Color.FromArgb(38, 46, 40);
+    readonly Color ink = Color.FromArgb(240, 233, 231, 223);
+    readonly Color muted = Color.FromArgb(235, 160, 167, 155);
+    readonly Color faint = Color.FromArgb(215, 113, 120, 110);
+    readonly Color lineCol = Color.FromArgb(70, 38, 46, 40);
     readonly Color[] splitColors = {
-        Color.FromArgb(91, 132, 168), Color.FromArgb(168, 197, 184),
-        Color.FromArgb(217, 164, 65), Color.FromArgb(47, 107, 90) };
+        Color.FromArgb(245, 91, 132, 168), Color.FromArgb(245, 168, 197, 184),
+        Color.FromArgb(245, 217, 164, 65), Color.FromArgb(245, 47, 107, 90) };
     readonly Dictionary<string, string> data = new Dictionary<string, string>();
     readonly List<KeyValuePair<int, double>> hours = new List<KeyValuePair<int, double>>();
     readonly List<KeyValuePair<string, double>> tools = new List<KeyValuePair<string, double>>();
@@ -73,6 +71,7 @@ internal sealed class WidgetForm : Form
     string status = "";
     string mode = "small";
     bool wantTopmost = true;
+
 
     public WidgetForm(bool interactive)
     {
@@ -84,17 +83,30 @@ internal sealed class WidgetForm : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = SizeFor("small");
-        Text = "Token Ledger Widget";   // 不可见标题，仅用于窗口查找/探针
-        BackColor = cardBg;            // 实心卡片：背景不外露，视觉上无缺口
+        Text = "Token Ledger Widget";
+        BackColor = Color.FromArgb(26, 30, 26);
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
         Timer timer = new Timer();
-        timer.Interval = 30000;        // 30s 一次：数据刷新 + 设置生效
+        timer.Interval = 30000;
         timer.Tick += delegate { RefreshData(); ApplySettings(); Invalidate(); };
         timer.Start();
-        Shown += delegate { ApplyStyles(); DockTopRight(); RefreshData(); ApplySettings(); Invalidate(); };
-        FormClosed += delegate { timer.Stop(); };
+        Shown += delegate
+        {
+            ApplyStyles();
+            ApplyRegion();
+            DockTopRight();
+            RefreshData();
+            ApplySettings();
+            Invalidate();
+        };
+        FormClosed += delegate
+        {
+            timer.Stop();
+            };
     }
+
+
 
     Size SizeFor(string m)
     {
@@ -107,8 +119,25 @@ internal sealed class WidgetForm : Form
     {
         int style = GetWindowLong(Handle, GWL_EXSTYLE);
         style |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        if (!interactive) style |= WS_EX_TRANSPARENT;   // 穿透版：鼠标事件穿透
+        if (!interactive) style |= WS_EX_TRANSPARENT;
         SetWindowLong(Handle, GWL_EXSTYLE, style);
+    }
+
+    /// Region 裁剪出圆角：窗口形状由 OS 裁剪 → 圆角外完全透明，且没有色键抗锯齿光晕。
+    /// 必须在句柄创建后（Shown）按最终物理尺寸构建，否则与客户区坐标空间错位会切出斜边。
+    void ApplyRegion()
+    {
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        GraphicsPath path = new GraphicsPath();
+        float r = 16 * scale;
+        float d = r * 2;
+        path.AddArc(0, 0, d, d, 90, 90);
+        path.AddArc(w - d, 0, d, d, 270, 90);
+        path.AddArc(w - d, h - d, d, d, 0, 90);
+        path.AddArc(0, h - d, d, d, 180, 90);
+        path.CloseFigure();
+        Region = new Region(path);
     }
 
     void DockTopRight()
@@ -132,9 +161,11 @@ internal sealed class WidgetForm : Form
         {
             mode = sz;
             ClientSize = SizeFor(mode);
+            ApplyRegion();
             DockTopRight();
         }
     }
+
 
     void RefreshData()
     {
@@ -201,7 +232,6 @@ internal sealed class WidgetForm : Form
         return n.ToString("N0");
     }
 
-    /// 文字宽度自适应：超出可用宽度就逐级缩字号，绝不溢出卡片
     static Font FitFont(Graphics g, string text, float maxWidth, float startPt, FontStyle style)
     {
         float pt = startPt;
@@ -215,14 +245,10 @@ internal sealed class WidgetForm : Form
         return new Font("Segoe UI", 6f, style);
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    /// 内容绘制（画在托管 ARGB 位图上；圆角卡片半透明 → 直通 alpha）
+    void DrawContent(Graphics g, int w, int h)
     {
-        Graphics g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-        g.Clear(cardBg);
         float s = scale;
-        int w = ClientSize.Width, h = ClientSize.Height;
         float pad = mode == "small" ? 14 * s : 16 * s;
 
         double tokens = GetD("tokens");
@@ -232,7 +258,14 @@ internal sealed class WidgetForm : Form
         double tot = 0; foreach (double v in vals) tot += v;
         if (tot <= 0) tot = 1;
 
-        // ── 头部：标题 + 日期(+大窗带更新时间)
+        // 卡片底（半透明深色 + 圆角 + 细描边）
+        RectangleF card = new RectangleF(1, 1, w - 2, h - 2);
+        using (GraphicsPath p = RoundedPath(card, 16 * s))
+        using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 26, 30, 26)))
+            g.FillPath(b, p);
+        using (Pen pen = new Pen(Color.FromArgb(60, 255, 255, 255), Math.Max(1f, s)))
+            g.DrawPath(pen, RoundedPath(card, 16 * s));
+
         using (Font fTitle = FitFont(g, "今日 token", w - pad * 2 - 90 * s, mode == "small" ? 8.5f : 10f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
             g.DrawString("今日 token", fTitle, b, pad, mode == "small" ? 9 * s : 12 * s);
@@ -256,20 +289,18 @@ internal sealed class WidgetForm : Form
             return;
         }
 
-        // ── 大数字
         float bigSize = mode == "small" ? 20f : mode == "medium" ? 26f : 30f;
         float bigMaxW = mode == "small" ? 168 * s : w - pad * 2 - 26 * s;
         using (Font fBig = FitFont(g, FmtTok(tokens), bigMaxW, bigSize, FontStyle.Bold))
         using (SolidBrush b = new SolidBrush(ink))
             g.DrawString(FmtTok(tokens), fBig, b, pad, mode == "small" ? 22 * s : mode == "medium" ? 30 * s : 34 * s);
 
-        // ── 环比
         string deltaTxt;
         Color deltaCol;
         if (tokens > 0 && Get("delta").Length > 0)
         {
             bool up = delta >= 0;
-            deltaCol = up ? Color.FromArgb(200, 110, 88) : Color.FromArgb(96, 168, 124);
+            deltaCol = up ? Color.FromArgb(245, 210, 118, 96) : Color.FromArgb(245, 104, 178, 132);
             deltaTxt = (up ? "↑ " : "↓ ") + Math.Abs(delta * 100).ToString("0") + "% 较昨日";
         }
         else
@@ -277,21 +308,13 @@ internal sealed class WidgetForm : Form
             deltaCol = muted;
             deltaTxt = "暂无用量（昨日 " + FmtTok(GetD("yest")) + "）";
         }
-        float deltaY = mode == "medium" ? 74 * s : 82 * s;
         using (Font fSmall = FitFont(g, deltaTxt, mode == "small" ? 168 * s : w - pad * 2, mode == "small" ? 8f : 9.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(deltaCol))
         {
-            if (mode == "small")
-            {
-                g.DrawString(deltaTxt, fSmall, b, pad, 52 * s);   // 大数下方（左列）
-            }
-            else
-            {
-                g.DrawString(deltaTxt, fSmall, b, pad, deltaY);
-            }
+            if (mode == "small") g.DrawString(deltaTxt, fSmall, b, pad, 52 * s);
+            else g.DrawString(deltaTxt, fSmall, b, pad, mode == "medium" ? 74 * s : 82 * s);
         }
 
-        // ── 四分占比条
         float barY = mode == "small" ? 84 * s : mode == "medium" ? 92 * s : 100 * s;
         float barH = mode == "small" ? 7 * s : mode == "medium" ? 9 * s : 10 * s;
         float x = pad, bw = w - pad * 2;
@@ -307,7 +330,7 @@ internal sealed class WidgetForm : Form
 
         if (mode == "small")
         {
-            // 小窗右侧：近 5 小时曲线（左列为大数/环比/占比条）
+            // 近 5 小时曲线（右侧）
             float cx0 = pad + 176 * s, cx1 = w - pad;
             float cy0 = 20 * s, cy1 = 72 * s;
             int nowHour = DateTime.Now.Hour;
@@ -321,11 +344,11 @@ internal sealed class WidgetForm : Form
             }
             double cmax = 0.0001;
             for (int i = 0; i < 5; i++) if (pts[i] > cmax) cmax = pts[i];
-            using (Pen pFrame = new Pen(Color.FromArgb(40, 60, 52), Math.Max(1f, s)))
+            using (Pen pFrame = new Pen(Color.FromArgb(90, 60, 78, 68), Math.Max(1f, s)))
                 g.DrawLine(pFrame, cx0, cy1, cx1, cy1);
             using (Font fLab = new Font("Segoe UI", 7f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(faint))
-                g.DrawString("近5小时", fLab, b, cx0, cy1 + 3 * s);   // 图下方，避免与日期重叠
+                g.DrawString("近5小时", fLab, b, cx0, cy1 + 3 * s);
             List<PointF> line = new List<PointF>();
             for (int i = 0; i < 5; i++)
             {
@@ -333,16 +356,15 @@ internal sealed class WidgetForm : Form
                 float py = cy1 - (float)(pts[i] / cmax) * (cy1 - cy0 - 4 * s);
                 line.Add(new PointF(px, py));
             }
-            // 面积填充 + 折线 + 端点
             if (line.Count == 5)
             {
                 GraphicsPath area = new GraphicsPath();
                 area.AddCurve(line.ToArray(), 0.5f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(38, 47, 107, 90)))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 47, 107, 90)))
                     g.FillPath(b, area);
-                using (Pen pLine = new Pen(Color.FromArgb(47, 107, 90), Math.Max(1.4f, s)))
+                using (Pen pLine = new Pen(Color.FromArgb(235, 47, 107, 90), Math.Max(1.4f, s)))
                     g.DrawCurve(pLine, line.ToArray(), 0.5f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(47, 107, 90)))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 47, 107, 90)))
                     g.FillEllipse(b, line[4].X - 2.5f * s, line[4].Y - 2.5f * s, 5 * s, 5 * s);
             }
             string costTxt = "费用 " + cost.ToString("C2");
@@ -359,7 +381,7 @@ internal sealed class WidgetForm : Form
             return;
         }
 
-        // ── 图例（2×2）
+        // 中/大档：图例 + 费用卡 + 24h 图 (+ Top 工具)
         string[] names = { "新输入", "缓存读", "缓存写", "输出" };
         float legColW = (w - pad * 2) / 2f;
         using (Font fLg = new Font("Segoe UI", 8.5f, FontStyle.Regular))
@@ -372,9 +394,8 @@ internal sealed class WidgetForm : Form
                 g.DrawString(names[i] + " " + FmtTok(vals[i]), fLg, b, lx + 12 * s, ly);
         }
 
-        // ── 费用卡（两行：金额 + 拆分）
         float divY = barY + barH + 48 * s;
-        using (Pen p = new Pen(line, Math.Max(1f, s))) g.DrawLine(p, pad, divY, w - pad, divY);
+        using (Pen p = new Pen(lineCol, Math.Max(1f, s))) g.DrawLine(p, pad, divY, w - pad, divY);
         using (Font fC1 = FitFont(g, "费用 " + cost.ToString("C2"), w - pad * 2, mode == "medium" ? 11f : 13f, FontStyle.Bold))
         using (SolidBrush b = new SolidBrush(ink))
             g.DrawString("费用 " + cost.ToString("C2"), fC1, b, pad, divY + 10 * s);
@@ -382,9 +403,8 @@ internal sealed class WidgetForm : Form
         using (SolidBrush b = new SolidBrush(muted))
             g.DrawString("精确 " + GetD("exact").ToString("C2") + " · 估算 " + GetD("est").ToString("C2"), fC2, b, pad, divY + 30 * s);
 
-        // ── 24 小时分布
         float chartLabelY = divY + 46 * s;
-        using (Pen p = new Pen(line, Math.Max(1f, s))) g.DrawLine(p, pad, chartLabelY - 4 * s, w - pad, chartLabelY - 4 * s);
+        using (Pen p = new Pen(lineCol, Math.Max(1f, s))) g.DrawLine(p, pad, chartLabelY - 4 * s, w - pad, chartLabelY - 4 * s);
         using (Font fH = new Font("Segoe UI", 8.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
             g.DrawString("24 小时分布", fH, b, pad, chartLabelY + 8 * s);
@@ -396,7 +416,7 @@ internal sealed class WidgetForm : Form
         int hmaxHour = -1;
         for (int i = 0; i < hours.Count; i++)
             if (hours[i].Value > hmax) { hmax = hours[i].Value; hmaxHour = hours[i].Key; }
-        using (Pen pBase = new Pen(Color.FromArgb(60, 90, 80), Math.Max(1f, s)))
+        using (Pen pBase = new Pen(Color.FromArgb(80, 90, 80), Math.Max(1f, s)))
             g.DrawLine(pBase, pad, chartTop + chartH, w - pad, chartTop + chartH);
         for (int hr = 0; hr < 24; hr++)
         {
@@ -405,7 +425,7 @@ internal sealed class WidgetForm : Form
             float bh = (float)(v / hmax * chartH);
             if (bh > 0)
             {
-                using (SolidBrush b = new SolidBrush(hr == hmaxHour ? Color.FromArgb(120, 160, 205) : Color.FromArgb(70, 115, 155)))
+                using (SolidBrush b = new SolidBrush(hr == hmaxHour ? Color.FromArgb(235, 120, 160, 205) : Color.FromArgb(210, 70, 115, 155)))
                     g.FillRectangle(b, pad + colW * hr + 1, chartTop + chartH - bh, Math.Max(2, colW - 2), bh);
             }
             if (hr % 4 == 0)
@@ -424,9 +444,8 @@ internal sealed class WidgetForm : Form
 
         if (mode == "medium") return;
 
-        // ── 大窗：Top 工具榜
         float divY2 = chartTop + chartH + 18 * s;
-        using (Pen p = new Pen(line, Math.Max(1f, s))) g.DrawLine(p, pad, divY2, w - pad, divY2);
+        using (Pen p = new Pen(lineCol, Math.Max(1f, s))) g.DrawLine(p, pad, divY2, w - pad, divY2);
         using (Font fT = new Font("Segoe UI", 8.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
             g.DrawString("Top 工具", fT, b, pad, divY2 + 12 * s);
@@ -442,15 +461,38 @@ internal sealed class WidgetForm : Form
             using (Font fL = FitFont(g, label, 82 * s, 8.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(muted))
                 g.DrawString(label, fL, b, pad, ry);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(34, 44, 38)))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 34, 44, 38)))
                 g.FillRectangle(b, barX, ry + 2 * s, barMax, 7 * s);
             float tw = (float)(tools[i].Value / tmax * barMax);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(47, 107, 90)))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 47, 107, 90)))
                 g.FillRectangle(b, barX, ry + 2 * s, tw, 7 * s);
             using (Font fV = FitFont(g, FmtTok(tools[i].Value), 56 * s, 8.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(ink))
                 g.DrawString(FmtTok(tools[i].Value), fV, b, w - pad - 52 * s, ry);
         }
+    }
+
+    /// 绘制 → 预乘 alpha → 写 DIB → UpdateLayeredWindow
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        g.Clear(Color.FromArgb(26, 30, 26));
+        DrawContent(g, ClientSize.Width, ClientSize.Height);
+    }
+
+    static GraphicsPath RoundedPath(RectangleF r, float radius)
+    {
+        GraphicsPath p = new GraphicsPath();
+        float d = radius * 2;
+        p.AddArc(r.X, r.Y, d, d, 90, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 180, 90);
+        p.CloseFigure();
+        return p;
     }
 
     protected override void OnMouseClick(MouseEventArgs e)

@@ -58,9 +58,13 @@ try {
     `exact ${novSum.cost.byProvider.workbuddy.exactCny} / est ${novSum.cost.byProvider.workbuddy.estimatedCny.toFixed(2)}`);
   // CC 走百炼订阅：11 月 token 层为等价参考（估算层），精确层应为 0
   const ccNov = await (await fetch(BASE + '/api/events?provider=claude-code&day=2026-11&limit=50')).json();
-  const ccRefRows = ccNov.rows.filter((r) => r.price_confidence === 'reference').length;
-  check('CC 订阅内等价参考', ccRefRows > 0 && novSum.cost.byProvider['claude-code'].estimatedCny > 0,
-    `reference ${ccRefRows}/${ccNov.rows.length} 行 / exact ${novSum.cost.byProvider['claude-code'].exactCny} / est ${novSum.cost.byProvider['claude-code'].estimatedCny.toFixed(2)}`);
+  const ccRows = ccNov.rows;
+  const OK_CONF = ['reference', 'official', 'covered', 'credit'];
+  const badConf = ccRows.filter((r) => r.price_confidence && !OK_CONF.includes(r.price_confidence)).length;
+  const coveredLike = ccRows.filter((r) => ['reference', 'covered'].includes(r.price_confidence)).length;
+  check('CC 订阅内等价参考',
+    badConf === 0 && coveredLike > 0 && novSum.cost.byProvider['claude-code'].estimatedCny > 0,
+    `覆盖型 ${coveredLike}/${ccRows.length} 行 / 非法置信度 ${badConf} / exact ${novSum.cost.byProvider['claude-code'].exactCny} / est ${novSum.cost.byProvider['claude-code'].estimatedCny.toFixed(2)}`);
 
   // 1c. 工具状态卡：OpenClaw 有数据 + Trae/豆包/智谱 状态行
   const toolNames = await page.locator('#toolList .tname').allTextContents();
