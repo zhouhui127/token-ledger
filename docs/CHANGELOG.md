@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.5.2 — 2026-11-27（挂件渲染修复：零缺口）
+
+- 用户反馈"两边有缺口显示不完整"：排查后确认**渲染本身是对的**——缺口是圆角外的透明区
+  透出了后面的窗口（当时恰好是深色 Edge 应用窗，看着像卡片被切）
+- 改为**实心不透明卡片**（去掉 TransparencyKey 色键透明）：背景零外露，视觉无缺口
+- 排障过程沉淀（Windows 透明窗三条教训）：
+  ① Form.Region 在 200% DPI 下与客户区坐标空间错位 → 会切出斜边缺口，慎用
+  ② UpdateLayeredWindow + GDI+/DIB 组合易出黑块，且 pptDst 是**屏幕坐标**（传 0,0 会把窗搬到左上角）；
+     CreateCompatibleDC/DeleteDC 在 **gdi32.dll** 不是 user32.dll（写错→启动即崩，且 winexe 会静默吞异常，
+     必须挂 Application.ThreadException 落盘才能诊断）
+  ③ TransparencyKey 与抗锯齿文本相撞出色边 → 文字要画在卡片色上，不要画在键色上
+- 顺带：字号自适应（FitFont）防长数字溢出卡片；日期/时间右对齐
+
 ## v1.5.1 — 2026-11-27（原生桌面挂件替换 Edge 小窗）
 
 - 用户反馈 Edge app-mode 小窗形态不对 → 改为**原生 WinForms 挂件**（C#，Windows 自带 csc 编译，零第三方依赖）：

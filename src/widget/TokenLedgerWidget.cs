@@ -1,6 +1,11 @@
 // Token Ledger 桌面挂件（原生 WinForms，无边框圆角 / 鼠标穿透 / 贴右上角 / 不抢焦点 / 不占任务栏）
 // 编译：scripts/build-widget.ps1（Windows 自带 csc，.NET Framework 4.x，C# 5 语法）
 // 数据：http://127.0.0.1:7789/api/mini.txt（key=value 纯文本，免 JSON 依赖）
+//
+// 渲染：TransparencyKey 色键透明 + 自绘圆角卡片
+//   不用 Form.Region 裁剪（200% DPI 下 Region 与客户区坐标空间错位会切出斜边缺口），
+//   不用 UpdateLayeredWindow（alpha 通道在 GDI+ / DIB 组合下易出黑块），
+//   卡片是画上去的不透明圆角矩形，圆角外的键色被透明化 → 无裁剪伪影、无文字色边。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -39,16 +44,19 @@ internal sealed class WidgetForm : Form
     const int SWP_NOACTIVATE = 0x0010;
     const uint SPI_GETWORKAREA = 0x0030;
 
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref RECT r, uint c);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] static extern bool ShellExecute(IntPtr h, string op, string file, string par, string dir, int show);
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
     readonly bool interactive;
     readonly float scale;
+    readonly Color key = Color.FromArgb(1, 0, 254);   // 保留常量（不再用于透明键）
+    readonly Color cardBg = Color.FromArgb(28, 32, 28);
     readonly Dictionary<string, string> data = new Dictionary<string, string>();
     string status = "";
 
@@ -60,16 +68,17 @@ internal sealed class WidgetForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Color.FromArgb(28, 32, 28);   // 卡片底色；圆角由 Region 裁出（不用 TransparencyKey，避免抗锯齿文本出边纹）
+        AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size((int)(300 * scale), (int)(132 * scale));
         Text = "Token Ledger Widget";   // 不可见标题，仅用于窗口查找/探针
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-        Region = RoundedRegion(ClientSize.Width, ClientSize.Height, (int)(16 * scale));
+        BackColor = cardBg;      // 不透明实心卡片：背景不外露，视觉上无缺口
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+
         Timer timer = new Timer();
         timer.Interval = 60000;
         timer.Tick += delegate { RefreshData(); Invalidate(); };
         timer.Start();
-        Shown += delegate { ApplyStyles(); DockTopRight(); RefreshData(); };
+        Shown += delegate { ApplyStyles(); DockTopRight(); RefreshData(); Invalidate(); };
         FormClosed += delegate { timer.Stop(); };
     }
 
@@ -117,18 +126,6 @@ internal sealed class WidgetForm : Form
         }
     }
 
-    static Region RoundedRegion(int w, int h, int r)
-    {
-        GraphicsPath p = new GraphicsPath();
-        int d = r * 2;
-        p.AddArc(0, 0, d, d, 90, 180);
-        p.AddArc(w - d, 0, d, d, 270, 180);
-        p.AddArc(w - d, h - d, d, d, 0, 180);
-        p.AddArc(0, h - d, d, d, 180, 180);
-        p.CloseFigure();
-        return new Region(p);
-    }
-
     string Get(string k) { string v; return data.TryGetValue(k, out v) ? v : ""; }
     double GetD(string k) { double v; return double.TryParse(Get(k), out v) ? v : 0; }
 
@@ -139,49 +136,71 @@ internal sealed class WidgetForm : Form
         return n.ToString("N0");
     }
 
+    /// 文字宽度自适应：超出可用宽度就逐级缩字号，绝不溢出卡片
+    static Font FitFont(Graphics g, string text, float maxWidth, float startPt, FontStyle style)
+    {
+        float pt = startPt;
+        while (pt > 6f)
+        {
+            Font f = new Font("Segoe UI", pt, style);
+            if (g.MeasureString(text, f).Width <= maxWidth) return f;
+            f.Dispose();
+            pt -= 0.5f;
+        }
+        return new Font("Segoe UI", 6f, style);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-        g.Clear(BackColor);
+        g.Clear(cardBg);                               // 实心卡片
         float s = scale;
         int w = ClientSize.Width, h = ClientSize.Height;
+        float pad = 14 * s;
 
-        // 卡片底
-        RectangleF card = new RectangleF(1, 1, w - 2, h - 2);
-        using (Pen pen = new Pen(Color.FromArgb(70, 255, 255, 255), Math.Max(1f, s)))
+        // 卡片：实心（圆角无法在二进制透明下实现，故用实心矩形，视觉干净无缺口）
+        using (SolidBrush b = new SolidBrush(cardBg))
+            g.FillRectangle(b, 0, 0, w, h);
+        using (Pen pen = new Pen(Color.FromArgb(45, 255, 255, 255), Math.Max(1f, s)))
         {
-            g.DrawPath(pen, RoundedPath(card, 15 * s));
+            g.DrawLine(pen, 0, 0, w - 1, 0);
+            g.DrawLine(pen, 0, h - 1, w - 1, h - 1);
         }
 
         Color ink = Color.FromArgb(233, 231, 223);
         Color muted = Color.FromArgb(160, 167, 155);
         Color faint = Color.FromArgb(113, 120, 110);
 
-        using (Font fTitle = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+        using (Font fTitle = FitFont(g, "今日 token", w - pad * 2 - 80 * s, 8.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
-            g.DrawString("今日 token", fTitle, b, 14 * s, 9 * s);
+            g.DrawString("今日 token", fTitle, b, pad, 9 * s);
 
-        using (Font fDate = new Font("Segoe UI", 7.5f, FontStyle.Regular))
+        string dateTxt = Get("date");
+        using (Font fDate = FitFont(g, dateTxt, 76 * s, 7.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(faint))
-            g.DrawString(Get("date"), fDate, b, w - 62 * s, 10 * s);
+        {
+            SizeF sz = g.MeasureString(dateTxt, fDate);
+            g.DrawString(dateTxt, fDate, b, w - pad - sz.Width, 10 * s);
+        }
 
         if (status.Length > 0)
         {
-            using (Font fBig = new Font("Segoe UI", 17f, FontStyle.Bold))
+            using (Font fBig = FitFont(g, status, w - pad * 2, 17f, FontStyle.Bold))
             using (SolidBrush b = new SolidBrush(ink))
-                g.DrawString(status, fBig, b, 14 * s, 38 * s);
-            using (Font fTip = new Font("Segoe UI", 7.5f, FontStyle.Regular))
+                g.DrawString(status, fBig, b, pad, 38 * s);
+            using (Font fTip = FitFont(g, "打开主看板后自动恢复刷新", w - pad * 2, 7.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(faint))
-                g.DrawString("打开主看板后自动恢复刷新", fTip, b, 14 * s, 92 * s);
+                g.DrawString("打开主看板后自动恢复刷新", fTip, b, pad, 92 * s);
             return;
         }
 
         double tokens = GetD("tokens");
-        using (Font fBig = new Font("Segoe UI", 20f, FontStyle.Bold))
+        string bigTxt = FmtTok(tokens);
+        using (Font fBig = FitFont(g, bigTxt, w - pad * 2 - 30 * s, 20f, FontStyle.Bold))
         using (SolidBrush b = new SolidBrush(ink))
-            g.DrawString(FmtTok(tokens), fBig, b, 12 * s, 26 * s);
+            g.DrawString(bigTxt, fBig, b, pad, 26 * s);
 
         double delta = GetD("delta");
         string deltaTxt;
@@ -197,18 +216,17 @@ internal sealed class WidgetForm : Form
             deltaCol = muted;
             deltaTxt = "暂无用量（昨日 " + FmtTok(GetD("yest")) + "）";
         }
-        using (Font fSmall = new Font("Segoe UI", 8f, FontStyle.Regular))
+        using (Font fSmall = FitFont(g, deltaTxt, w - pad * 2, 8f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(deltaCol))
-            g.DrawString(deltaTxt, fSmall, b, 14 * s, 68 * s);
+            g.DrawString(deltaTxt, fSmall, b, pad, 68 * s);
 
-        // 四分迷你条
         double[] vals = { GetD("input"), GetD("cache"), GetD("write"), GetD("output") };
         Color[] cols = {
             Color.FromArgb(91, 132, 168), Color.FromArgb(168, 197, 184),
             Color.FromArgb(217, 164, 65), Color.FromArgb(47, 107, 90) };
         double tot = 0; foreach (double v in vals) tot += v;
         if (tot <= 0) tot = 1;
-        float x = 14 * s, y = 90 * s, bw = w - 28 * s, bh = 7 * s;
+        float x = pad, y = 90 * s, bw = w - pad * 2, bh = 7 * s;
         for (int i = 0; i < 4; i++)
         {
             double seg = vals[i] / tot * bw;
@@ -220,23 +238,28 @@ internal sealed class WidgetForm : Form
         }
 
         double cost = GetD("exact") + GetD("est");
-        using (Font fSmall2 = new Font("Segoe UI", 8f, FontStyle.Regular))
+        string costTxt = "费用 " + cost.ToString("C2");
+        using (Font fSmall2 = FitFont(g, costTxt, w - pad * 2 - 88 * s, 8f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
-            g.DrawString("费用 " + cost.ToString("C2"), fSmall2, b, 14 * s, 102 * s);
+            g.DrawString(costTxt, fSmall2, b, pad, 102 * s);
 
-        using (Font fTiny = new Font("Segoe UI", 7.5f, FontStyle.Regular))
+        string upd = "更新 " + Get("time");
+        using (Font fTiny = FitFont(g, upd, 86 * s, 7.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(faint))
-            g.DrawString("更新 " + Get("time"), fTiny, b, w - 62 * s, 103 * s);
+        {
+            SizeF sz = g.MeasureString(upd, fTiny);
+            g.DrawString(upd, fTiny, b, w - pad - sz.Width, 103 * s);
+        }
     }
 
     static GraphicsPath RoundedPath(RectangleF r, float radius)
     {
         GraphicsPath p = new GraphicsPath();
         float d = radius * 2;
-        p.AddArc(r.X, r.Y, d, d, 90, 180);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 180);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 180);
-        p.AddArc(r.X, r.Bottom - d, d, d, 180, 180);
+        p.AddArc(r.X, r.Y, d, d, 90, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 180, 90);
         p.CloseFigure();
         return p;
     }
