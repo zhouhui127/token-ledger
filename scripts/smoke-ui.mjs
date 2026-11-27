@@ -202,7 +202,7 @@ try {
   const sizeChips = await page.locator('#setWidgetSize .chip').count();
   const onChips = await page.locator('#setWidgetOn .chip').count();
   const topChips = await page.locator('#setWidgetTop .chip').count();
-  check('设置项齐全(开关/置顶/尺寸)', sizeChips === 2 && onChips === 2 && topChips === 2, `on=${onChips} top=${topChips} size=${sizeChips}`);
+  check('设置项齐全(开关/置顶/尺寸)', sizeChips === 3 && onChips === 2 && topChips === 2, `on=${onChips} top=${topChips} size=${sizeChips}`);
   await page.click('#settingsSave');
   await page.waitForTimeout(1200);
   const w1 = await (await fetch(BASE + '/api/widget')).json();

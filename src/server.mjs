@@ -801,8 +801,8 @@ function handle(req, res, db) {
         if (payload.enabled != null) next.enabled = Boolean(payload.enabled);
         if (payload.topmost != null) next.topmost = Boolean(payload.topmost);
         if (payload.size != null) {
-          if (!['small', 'large'].includes(payload.size)) {
-            sendJson(res, 400, { error: 'size 必须是 small 或 large' });
+          if (!['small', 'medium', 'large'].includes(payload.size)) {
+            sendJson(res, 400, { error: 'size 必须是 small / medium / large' });
             return;
           }
           next.size = payload.size;
