@@ -85,7 +85,8 @@ internal sealed class WidgetForm : Form
 
     Size SizeFor(bool large)
     {
-        return large ? new Size((int)(520 * scale), (int)(320 * scale)) : new Size((int)(300 * scale), (int)(132 * scale));
+        // 大窗 = 竖版长方形（窄而高）
+        return large ? new Size((int)(280 * scale), (int)(400 * scale)) : new Size((int)(300 * scale), (int)(132 * scale));
     }
 
     void ApplyStyles()
@@ -283,29 +284,30 @@ internal sealed class WidgetForm : Form
 
         if (big)
         {
-            // 图例
+            // 图例：窄宽度 → 两列两行
             string[] names = { "新输入", "缓存读", "缓存写", "输出" };
-            float lx = pad;
+            float legColW = (w - pad * 2) / 2f;
             using (Font fLg = new Font("Segoe UI", 8.5f, FontStyle.Regular))
             for (int i = 0; i < 4; i++)
             {
-                using (SolidBrush b = new SolidBrush(cols[i])) g.FillRectangle(b, lx, barY + barH + 8 * s, 8 * s, 8 * s);
+                float lx = pad + (i % 2) * legColW;
+                float ly = barY + barH + (6 + (i / 2) * 18) * s;
+                using (SolidBrush b = new SolidBrush(cols[i])) g.FillRectangle(b, lx, ly + 2 * s, 8 * s, 8 * s);
                 using (SolidBrush b = new SolidBrush(muted))
-                    g.DrawString(names[i] + " " + FmtTok(vals[i]), fLg, b, lx + 12 * s, barY + barH + 6 * s);
-                lx += 108 * s;
+                    g.DrawString(names[i] + " " + FmtTok(vals[i]), fLg, b, lx + 12 * s, ly);
             }
             // 费用拆分
             string costTxt = "费用 " + cost.ToString("C2") + "（精确 " + GetD("exact").ToString("C2") + " · 估算 " + GetD("est").ToString("C2") + "）";
             using (Font fC = FitFont(g, costTxt, w - pad * 2 - 90 * s, 9.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(muted))
-                g.DrawString(costTxt, fC, b, pad, barY + barH + 26 * s);
+                g.DrawString(costTxt, fC, b, pad, barY + barH + 48 * s);
             using (Font fT = new Font("Segoe UI", 8f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(faint))
-                g.DrawString("更新 " + Get("time"), fT, b, w - pad - 62 * s, barY + barH + 27 * s);
+                g.DrawString("更新 " + Get("time"), fT, b, w - pad - 62 * s, barY + barH + 49 * s);
 
             // 24 小时分布
-            float chartTop = barY + barH + 54 * s;
-            float chartH = 86 * s;
+            float chartTop = barY + barH + 76 * s;
+            float chartH = 120 * s;
             using (Font fH = new Font("Segoe UI", 8.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(muted))
                 g.DrawString("24 小时分布", fH, b, pad, chartTop - 4 * s);
@@ -331,24 +333,24 @@ internal sealed class WidgetForm : Form
             }
 
             // Top 工具
-            float ty = chartTop + chartH + 20 * s;
+            float ty = chartTop + chartH + 22 * s;
             double tmax = 1;
             for (int i = 0; i < tools.Count; i++) if (tools[i].Value > tmax) tmax = tools[i].Value;
             for (int i = 0; i < tools.Count && i < 3; i++)
             {
-                float ry = ty + i * 16 * s;
+                float ry = ty + i * 17 * s;
                 string label = tools[i].Key == "claude-code" ? "Claude Code" : tools[i].Key == "workbuddy" ? "WorkBuddy" : tools[i].Key;
                 using (Font fT2 = new Font("Segoe UI", 8.5f, FontStyle.Regular))
                 using (SolidBrush b = new SolidBrush(muted))
                     g.DrawString(label, fT2, b, pad, ry);
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(40, 60, 52)))
-                    g.FillRectangle(b, pad + 96 * s, ry + 2 * s, (w - pad * 2 - 190 * s), 8 * s);
-                float tw = (float)(tools[i].Value / tmax * (w - pad * 2 - 190 * s));
+                    g.FillRectangle(b, pad + 88 * s, ry + 2 * s, (w - pad * 2 - 160 * s), 8 * s);
+                float tw = (float)(tools[i].Value / tmax * (w - pad * 2 - 160 * s));
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(47, 107, 90)))
-                    g.FillRectangle(b, pad + 96 * s, ry + 2 * s, tw, 8 * s);
+                    g.FillRectangle(b, pad + 88 * s, ry + 2 * s, tw, 8 * s);
                 using (Font fT3 = new Font("Segoe UI", 8.5f, FontStyle.Regular))
                 using (SolidBrush b = new SolidBrush(ink))
-                    g.DrawString(FmtTok(tools[i].Value), fT3, b, w - pad - 60 * s, ry);
+                    g.DrawString(FmtTok(tools[i].Value), fT3, b, w - pad - 56 * s, ry);
             }
         }
         else
