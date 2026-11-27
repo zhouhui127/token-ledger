@@ -235,7 +235,7 @@ function checkOpenClaw() {
 
 function checkLauncher() {
   const launch = fileURLToPath(new URL('./launch.mjs', import.meta.url));
-  const r = spawnSync(process.execPath, [launch, '--check'], { encoding: 'utf8', timeout: 30000 });
+  const r = spawnSync(process.execPath, [launch, '--check'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
   const ok = r.status === 0 && /"web":\s*true/.test(r.stdout || '');
   record('桌面启动器', ok ? 'PASS' : 'FAIL', `--check exit ${r.status}：${(r.stdout || r.stderr || '').trim().slice(0, 80)}`);
 }

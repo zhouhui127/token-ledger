@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.1 — 2026-11-27（修"点图标疯狂弹黑框 + 十几秒才开"）
+
+- 根因一：node/powershell/tasklist/taskkill 等**控制台子进程缺 `windowsHide`** → 每次子进程新分配一个黑控制台
+  （已全量补齐：launch.mjs / server.mjs 的 tasklist+taskkill+恢复流程+浏览器启动 / accept 脚本）
+- 根因二：launch.mjs 里 `spawnSync(powershell set-window-icon.ps1)` **现场编译 C# 要 5–10 秒**且可见控制台
+  → 改为「仅挂件启用时才跑 + 隐藏窗口 + 异步不阻塞开窗」
+- 就绪探测从 HTTP /api/summary 改为 **TCP 端口直连**（毫秒级，不受聚合查询耗时影响）
+- 守护进程已在跑则不再重复拉起（少一个进程、少一次闪现）
+- 效果：启动 10–15s → **0.74s**，无黑框
+
 ## v1.8.0 — 2026-11-27（月历热力图 + 一键验收 + 截图入仓）
 
 - 总览新增**月历热力图**：每格当日 token 强度（周一为首列），点格子直接打开当日详情抽屉

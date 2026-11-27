@@ -69,7 +69,7 @@ const WIDGET_EXE = path.join(HERE, '..', 'desktop', 'token-ledger-widget.exe');
 
 function widgetRunning() {
   try {
-    const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq token-ledger-widget.exe', '/NH'], { encoding: 'utf8' });
+    const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq token-ledger-widget.exe', '/NH'], { encoding: 'utf8', windowsHide: true });
     return r.status === 0 && /token-ledger-widget\.exe/i.test(r.stdout || '');
   } catch {
     return false;
@@ -88,7 +88,7 @@ function startWidget() {
 
 function stopWidget() {
   try {
-    spawnSync('taskkill', ['/IM', 'token-ledger-widget.exe', '/F'], { encoding: 'utf8' });
+    spawnSync('taskkill', ['/IM', 'token-ledger-widget.exe', '/F'], { encoding: 'utf8', windowsHide: true });
   } catch {
     // 未运行
   }
@@ -352,7 +352,7 @@ function handle(req, res, db) {
       spawn(
         process.execPath,
         [path.join(HERE, 'index.mjs'), 'web', '--port', String(process.env.TOKEN_DASHBOARD_PORT || 7789), '--no-open', '--no-sync'],
-        { detached: true, stdio: 'ignore', cwd: path.join(HERE, '..') },
+        { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.join(HERE, '..') },
       ).unref();
       process.exit(0);
     }, 250);
@@ -1030,7 +1030,7 @@ function handle(req, res, db) {
         }
         try {
           // 停守护 → 释放本进程句柄 → 留 pre-restore 副本 → 换文件 → 重开 → 恢复守护
-          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'off'], { cwd: path.join(HERE, '..') });
+          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'off'], { cwd: path.join(HERE, '..'), windowsHide: true });
           closeDb();
           for (const name of ['usage.db', 'settings.json']) {
             const p = path.join(DATA_DIR, name);
@@ -1038,7 +1038,7 @@ function handle(req, res, db) {
           }
           for (const e of entries) fs.writeFileSync(path.join(DATA_DIR, e.name), e.buf);
           openDb();
-          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'on'], { cwd: path.join(HERE, '..') });
+          spawnSync(process.execPath, [path.join(HERE, 'index.mjs'), 'autostart', 'on'], { cwd: path.join(HERE, '..'), windowsHide: true });
           sendJson(res, 200, { ok: true, restored: names });
         } catch (err) {
           openDb();
@@ -1097,7 +1097,7 @@ function openBrowser(url) {
         ? ['open', [url]]
         : ['xdg-open', [url]];
   try {
-    spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).unref();
+    spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } catch {
     // 打开失败不影响服务
   }
