@@ -1,11 +1,9 @@
-// Token Ledger 桌面挂件（原生 WinForms，无边框圆角 / 鼠标穿透 / 贴右上角 / 不抢焦点 / 不占任务栏）
+// Token Ledger 桌面挂件（原生 WinForms，无边框 / 鼠标穿透 / 贴右上角 / 不抢焦点 / 不占任务栏）
 // 编译：scripts/build-widget.ps1（Windows 自带 csc，.NET Framework 4.x，C# 5 语法）
 // 数据：http://127.0.0.1:7789/api/mini.txt（key=value 纯文本，免 JSON 依赖）
+//   设置行 enabled / topmost / size 由服务端下发，挂件每分钟自应用（改设置无需重启）
 //
-// 渲染：TransparencyKey 色键透明 + 自绘圆角卡片
-//   不用 Form.Region 裁剪（200% DPI 下 Region 与客户区坐标空间错位会切出斜边缺口），
-//   不用 UpdateLayeredWindow（alpha 通道在 GDI+ / DIB 组合下易出黑块），
-//   卡片是画上去的不透明圆角矩形，圆角外的键色被透明化 → 无裁剪伪影、无文字色边。
+// 渲染：实心不透明卡片（早期用 TransparencyKey 圆角，缺口=透明区透出后窗，已改实心）
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -55,10 +53,13 @@ internal sealed class WidgetForm : Form
 
     readonly bool interactive;
     readonly float scale;
-    readonly Color key = Color.FromArgb(1, 0, 254);   // 保留常量（不再用于透明键）
     readonly Color cardBg = Color.FromArgb(28, 32, 28);
     readonly Dictionary<string, string> data = new Dictionary<string, string>();
+    readonly List<KeyValuePair<int, double>> hours = new List<KeyValuePair<int, double>>();
+    readonly List<KeyValuePair<string, double>> tools = new List<KeyValuePair<string, double>>();
     string status = "";
+    bool big = false;
+    bool wantTopmost = true;
 
     public WidgetForm(bool interactive)
     {
@@ -69,17 +70,22 @@ internal sealed class WidgetForm : Form
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size((int)(300 * scale), (int)(132 * scale));
+        ClientSize = SizeFor(false);
         Text = "Token Ledger Widget";   // 不可见标题，仅用于窗口查找/探针
-        BackColor = cardBg;      // 不透明实心卡片：背景不外露，视觉上无缺口
+        BackColor = cardBg;            // 实心卡片：背景不外露，视觉上无缺口
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
         Timer timer = new Timer();
-        timer.Interval = 60000;
-        timer.Tick += delegate { RefreshData(); Invalidate(); };
+        timer.Interval = 30000;        // 30s 一次：数据刷新 + 设置生效
+        timer.Tick += delegate { RefreshData(); ApplySettings(); Invalidate(); };
         timer.Start();
-        Shown += delegate { ApplyStyles(); DockTopRight(); RefreshData(); Invalidate(); };
+        Shown += delegate { ApplyStyles(); DockTopRight(); RefreshData(); ApplySettings(); Invalidate(); };
         FormClosed += delegate { timer.Stop(); };
+    }
+
+    Size SizeFor(bool large)
+    {
+        return large ? new Size((int)(520 * scale), (int)(320 * scale)) : new Size((int)(300 * scale), (int)(132 * scale));
     }
 
     void ApplyStyles()
@@ -97,6 +103,21 @@ internal sealed class WidgetForm : Form
         int x = wa.Right - ClientSize.Width - (int)(10 * scale);
         int y = wa.Top + (int)(10 * scale);
         SetWindowPos(Handle, new IntPtr(-1), x, y, ClientSize.Width, ClientSize.Height, SWP_NOACTIVATE);
+    }
+
+    /// 服务端下发的开关/置顶/尺寸，自应用（无需重启）
+    void ApplySettings()
+    {
+        if (Get("enabled") == "0") { Close(); return; }
+        bool t = Get("topmost") != "0";
+        if (t != wantTopmost) { wantTopmost = t; TopMost = t; }
+        bool b = Get("size") == "large";
+        if (b != big)
+        {
+            big = b;
+            ClientSize = SizeFor(big);
+            DockTopRight();
+        }
     }
 
     void RefreshData()
@@ -123,6 +144,34 @@ internal sealed class WidgetForm : Form
         catch (Exception)
         {
             status = "服务未运行";
+        }
+        ParseList(hours, Get("hours"));
+        ParseList(tools, Get("tools"));
+    }
+
+    static void ParseList(List<KeyValuePair<int, double>> hours, string csv)
+    {
+        hours.Clear();
+        if (string.IsNullOrEmpty(csv)) return;
+        foreach (string part in csv.Split(','))
+        {
+            string[] kv = part.Split(':');
+            int h; double v;
+            if (kv.Length == 2 && int.TryParse(kv[0], out h) && double.TryParse(kv[1], out v))
+                hours.Add(new KeyValuePair<int, double>(h, v));
+        }
+    }
+
+    static void ParseList(List<KeyValuePair<string, double>> tools, string csv)
+    {
+        tools.Clear();
+        if (string.IsNullOrEmpty(csv)) return;
+        foreach (string part in csv.Split(','))
+        {
+            string[] kv = part.Split(':');
+            double v;
+            if (kv.Length == 2 && double.TryParse(kv[1], out v))
+                tools.Add(new KeyValuePair<string, double>(kv[0], v));
         }
     }
 
@@ -155,34 +204,25 @@ internal sealed class WidgetForm : Form
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-        g.Clear(cardBg);                               // 实心卡片
+        g.Clear(cardBg);
         float s = scale;
         int w = ClientSize.Width, h = ClientSize.Height;
-        float pad = 14 * s;
-
-        // 卡片：实心（圆角无法在二进制透明下实现，故用实心矩形，视觉干净无缺口）
-        using (SolidBrush b = new SolidBrush(cardBg))
-            g.FillRectangle(b, 0, 0, w, h);
-        using (Pen pen = new Pen(Color.FromArgb(45, 255, 255, 255), Math.Max(1f, s)))
-        {
-            g.DrawLine(pen, 0, 0, w - 1, 0);
-            g.DrawLine(pen, 0, h - 1, w - 1, h - 1);
-        }
+        float pad = big ? 16 * s : 14 * s;
 
         Color ink = Color.FromArgb(233, 231, 223);
         Color muted = Color.FromArgb(160, 167, 155);
         Color faint = Color.FromArgb(113, 120, 110);
 
-        using (Font fTitle = FitFont(g, "今日 token", w - pad * 2 - 80 * s, 8.5f, FontStyle.Regular))
+        using (Font fTitle = FitFont(g, "今日 token", w - pad * 2 - 90 * s, big ? 10f : 8.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(muted))
-            g.DrawString("今日 token", fTitle, b, pad, 9 * s);
+            g.DrawString("今日 token", fTitle, b, pad, big ? 12 * s : 9 * s);
 
         string dateTxt = Get("date");
-        using (Font fDate = FitFont(g, dateTxt, 76 * s, 7.5f, FontStyle.Regular))
+        using (Font fDate = FitFont(g, dateTxt, 86 * s, big ? 9f : 7.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(faint))
         {
             SizeF sz = g.MeasureString(dateTxt, fDate);
-            g.DrawString(dateTxt, fDate, b, w - pad - sz.Width, 10 * s);
+            g.DrawString(dateTxt, fDate, b, w - pad - sz.Width, big ? 13 * s : 10 * s);
         }
 
         if (status.Length > 0)
@@ -197,12 +237,13 @@ internal sealed class WidgetForm : Form
         }
 
         double tokens = GetD("tokens");
-        string bigTxt = FmtTok(tokens);
-        using (Font fBig = FitFont(g, bigTxt, w - pad * 2 - 30 * s, 20f, FontStyle.Bold))
-        using (SolidBrush b = new SolidBrush(ink))
-            g.DrawString(bigTxt, fBig, b, pad, 26 * s);
-
         double delta = GetD("delta");
+        double cost = GetD("exact") + GetD("est");
+
+        using (Font fBig = FitFont(g, FmtTok(tokens), w - pad * 2 - 30 * s, big ? 30f : 20f, FontStyle.Bold))
+        using (SolidBrush b = new SolidBrush(ink))
+            g.DrawString(FmtTok(tokens), fBig, b, pad, big ? 30 * s : 26 * s);
+
         string deltaTxt;
         Color deltaCol;
         if (tokens > 0 && Get("delta").Length > 0)
@@ -216,52 +257,115 @@ internal sealed class WidgetForm : Form
             deltaCol = muted;
             deltaTxt = "暂无用量（昨日 " + FmtTok(GetD("yest")) + "）";
         }
-        using (Font fSmall = FitFont(g, deltaTxt, w - pad * 2, 8f, FontStyle.Regular))
+        using (Font fSmall = FitFont(g, deltaTxt, w - pad * 2, big ? 9.5f : 8f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(deltaCol))
-            g.DrawString(deltaTxt, fSmall, b, pad, 68 * s);
+            g.DrawString(deltaTxt, fSmall, b, pad, big ? 76 * s : 68 * s);
 
+        // 四分占比条
         double[] vals = { GetD("input"), GetD("cache"), GetD("write"), GetD("output") };
         Color[] cols = {
             Color.FromArgb(91, 132, 168), Color.FromArgb(168, 197, 184),
             Color.FromArgb(217, 164, 65), Color.FromArgb(47, 107, 90) };
         double tot = 0; foreach (double v in vals) tot += v;
         if (tot <= 0) tot = 1;
-        float x = pad, y = 90 * s, bw = w - pad * 2, bh = 7 * s;
+        float barY = big ? 96 * s : 90 * s;
+        float barH = big ? 9 * s : 7 * s;
+        float x = pad, bw = w - pad * 2;
         for (int i = 0; i < 4; i++)
         {
             double seg = vals[i] / tot * bw;
             if (seg > 0)
             {
-                using (SolidBrush b = new SolidBrush(cols[i])) g.FillRectangle(b, x, y, (float)seg, bh);
+                using (SolidBrush b = new SolidBrush(cols[i])) g.FillRectangle(b, x, barY, (float)seg, barH);
                 x += (float)seg;
             }
         }
 
-        double cost = GetD("exact") + GetD("est");
-        string costTxt = "费用 " + cost.ToString("C2");
-        using (Font fSmall2 = FitFont(g, costTxt, w - pad * 2 - 88 * s, 8f, FontStyle.Regular))
-        using (SolidBrush b = new SolidBrush(muted))
-            g.DrawString(costTxt, fSmall2, b, pad, 102 * s);
-
-        string upd = "更新 " + Get("time");
-        using (Font fTiny = FitFont(g, upd, 86 * s, 7.5f, FontStyle.Regular))
-        using (SolidBrush b = new SolidBrush(faint))
+        if (big)
         {
-            SizeF sz = g.MeasureString(upd, fTiny);
-            g.DrawString(upd, fTiny, b, w - pad - sz.Width, 103 * s);
-        }
-    }
+            // 图例
+            string[] names = { "新输入", "缓存读", "缓存写", "输出" };
+            float lx = pad;
+            using (Font fLg = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+            for (int i = 0; i < 4; i++)
+            {
+                using (SolidBrush b = new SolidBrush(cols[i])) g.FillRectangle(b, lx, barY + barH + 8 * s, 8 * s, 8 * s);
+                using (SolidBrush b = new SolidBrush(muted))
+                    g.DrawString(names[i] + " " + FmtTok(vals[i]), fLg, b, lx + 12 * s, barY + barH + 6 * s);
+                lx += 108 * s;
+            }
+            // 费用拆分
+            string costTxt = "费用 " + cost.ToString("C2") + "（精确 " + GetD("exact").ToString("C2") + " · 估算 " + GetD("est").ToString("C2") + "）";
+            using (Font fC = FitFont(g, costTxt, w - pad * 2 - 90 * s, 9.5f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(muted))
+                g.DrawString(costTxt, fC, b, pad, barY + barH + 26 * s);
+            using (Font fT = new Font("Segoe UI", 8f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(faint))
+                g.DrawString("更新 " + Get("time"), fT, b, w - pad - 62 * s, barY + barH + 27 * s);
 
-    static GraphicsPath RoundedPath(RectangleF r, float radius)
-    {
-        GraphicsPath p = new GraphicsPath();
-        float d = radius * 2;
-        p.AddArc(r.X, r.Y, d, d, 90, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 180, 90);
-        p.CloseFigure();
-        return p;
+            // 24 小时分布
+            float chartTop = barY + barH + 54 * s;
+            float chartH = 86 * s;
+            using (Font fH = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(muted))
+                g.DrawString("24 小时分布", fH, b, pad, chartTop - 4 * s);
+            double hmax = 1;
+            for (int i = 0; i < hours.Count; i++) if (hours[i].Value > hmax) hmax = hours[i].Value;
+            float colW = (w - pad * 2) / 24f;
+            for (int hr = 0; hr < 24; hr++)
+            {
+                double v = 0;
+                for (int i = 0; i < hours.Count; i++) if (hours[i].Key == hr) v = hours[i].Value;
+                float bh = (float)(v / hmax * chartH);
+                if (bh > 0)
+                {
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(90, 130, 168)))
+                        g.FillRectangle(b, pad + colW * hr + 1, chartTop + chartH - bh, colW - 2, bh);
+                }
+                if (hr % 4 == 0)
+                {
+                    using (Font fX = new Font("Segoe UI", 7.5f, FontStyle.Regular))
+                    using (SolidBrush b = new SolidBrush(faint))
+                        g.DrawString(hr.ToString(), fX, b, pad + colW * hr, chartTop + chartH + 2 * s);
+                }
+            }
+
+            // Top 工具
+            float ty = chartTop + chartH + 20 * s;
+            double tmax = 1;
+            for (int i = 0; i < tools.Count; i++) if (tools[i].Value > tmax) tmax = tools[i].Value;
+            for (int i = 0; i < tools.Count && i < 3; i++)
+            {
+                float ry = ty + i * 16 * s;
+                string label = tools[i].Key == "claude-code" ? "Claude Code" : tools[i].Key == "workbuddy" ? "WorkBuddy" : tools[i].Key;
+                using (Font fT2 = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+                using (SolidBrush b = new SolidBrush(muted))
+                    g.DrawString(label, fT2, b, pad, ry);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(40, 60, 52)))
+                    g.FillRectangle(b, pad + 96 * s, ry + 2 * s, (w - pad * 2 - 190 * s), 8 * s);
+                float tw = (float)(tools[i].Value / tmax * (w - pad * 2 - 190 * s));
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(47, 107, 90)))
+                    g.FillRectangle(b, pad + 96 * s, ry + 2 * s, tw, 8 * s);
+                using (Font fT3 = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+                using (SolidBrush b = new SolidBrush(ink))
+                    g.DrawString(FmtTok(tools[i].Value), fT3, b, w - pad - 60 * s, ry);
+            }
+        }
+        else
+        {
+            string costTxt = "费用 " + cost.ToString("C2");
+            using (Font fSmall2 = FitFont(g, costTxt, w - pad * 2 - 88 * s, 8f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(muted))
+                g.DrawString(costTxt, fSmall2, b, pad, 102 * s);
+
+            string upd = "更新 " + Get("time");
+            using (Font fTiny = FitFont(g, upd, 86 * s, 7.5f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(faint))
+            {
+                SizeF sz = g.MeasureString(upd, fTiny);
+                g.DrawString(upd, fTiny, b, w - pad - sz.Width, 103 * s);
+            }
+        }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)

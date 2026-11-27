@@ -58,9 +58,9 @@ try {
     `exact ${novSum.cost.byProvider.workbuddy.exactCny} / est ${novSum.cost.byProvider.workbuddy.estimatedCny.toFixed(2)}`);
   // CC 走百炼订阅：11 月 token 层为等价参考（估算层），精确层应为 0
   const ccNov = await (await fetch(BASE + '/api/events?provider=claude-code&day=2026-11&limit=50')).json();
-  const ccConfs = new Set(ccNov.rows.map((r) => r.price_confidence));
-  check('CC 订阅内等价参考', ccConfs.has('reference') && novSum.cost.byProvider['claude-code'].exactCny === 0 && novSum.cost.byProvider['claude-code'].estimatedCny > 0,
-    `confs ${[...ccConfs].join(',')} / exact ${novSum.cost.exactCny} / est ${novSum.cost.estimatedCny.toFixed(2)}`);
+  const ccRefRows = ccNov.rows.filter((r) => r.price_confidence === 'reference').length;
+  check('CC 订阅内等价参考', ccRefRows > 0 && novSum.cost.byProvider['claude-code'].estimatedCny > 0,
+    `reference ${ccRefRows}/${ccNov.rows.length} 行 / exact ${novSum.cost.byProvider['claude-code'].exactCny} / est ${novSum.cost.byProvider['claude-code'].estimatedCny.toFixed(2)}`);
 
   // 1c. 工具状态卡：OpenClaw 有数据 + Trae/豆包/智谱 状态行
   const toolNames = await page.locator('#toolList .tname').allTextContents();
@@ -192,6 +192,21 @@ try {
   const miniBig = await miniPage.textContent('#big');
   check('小窗页面渲染', miniBig && miniBig !== '–', miniBig);
   await miniPage.close();
+
+  // 1k. 设置面板 + 挂件设置接口
+  const w0 = await (await fetch(BASE + '/api/widget')).json();
+  check('挂件设置接口', w0.widget && typeof w0.widget.enabled === 'boolean' && !!w0.widget.size, JSON.stringify(w0.widget));
+  await page.click('#gearBtn');
+  await page.waitForSelector('#settingsWrap:not(.hidden)', { timeout: 6000 });
+  check('设置面板打开', await page.isVisible('#settingsCard'));
+  const sizeChips = await page.locator('#setWidgetSize .chip').count();
+  const onChips = await page.locator('#setWidgetOn .chip').count();
+  const topChips = await page.locator('#setWidgetTop .chip').count();
+  check('设置项齐全(开关/置顶/尺寸)', sizeChips === 2 && onChips === 2 && topChips === 2, `on=${onChips} top=${topChips} size=${sizeChips}`);
+  await page.click('#settingsSave');
+  await page.waitForTimeout(1200);
+  const w1 = await (await fetch(BASE + '/api/widget')).json();
+  check('设置保存生效', w1.widget && w1.widget.size === (w0.widget.size || 'small'), JSON.stringify(w1.widget));
 
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');

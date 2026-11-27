@@ -17,6 +17,8 @@ export const DEFAULT_SETTINGS = {
   creditToCny: null, // WorkBuddy credit 单位待确认；设置后按此系数折 CNY
   // 订阅固定成本（订阅制模型无按量单价，月费单独列示，不混入 token 估算）
   subscriptions: [], // { id, name, monthlyCny, from: 'YYYY-MM', to: 'YYYY-MM'|null, note }
+  // 桌面挂件：开关 / 置顶模式 / 尺寸
+  widget: { enabled: true, topmost: true, size: 'small' }, // size: 'small' | 'large'
 };
 
 let cached = null;

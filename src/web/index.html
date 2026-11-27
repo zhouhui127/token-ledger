@@ -293,6 +293,8 @@
   .mini:hover { border-color: var(--accent); color: var(--accent); }
   .mini.danger:hover { border-color: var(--bad-ink); color: var(--bad-ink); }
 
+  #settingsWrap { position: fixed; inset: 0; z-index: 110; background: rgba(10,12,10,.38); }
+  #settingsWrap.hidden { display: none !important; }
   #toast {
     position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
     background: var(--tip-bg); color: var(--tip-ink); padding: 10px 20px; border-radius: 9px;
@@ -323,6 +325,7 @@
         <small>本机 AI 工具 token 账本 · 数据不出本机</small>
       </div>
     </div>
+    <button class="btn iconbtn" id="gearBtn" title="设置（桌面挂件 / 主题）" aria-label="设置">⚙</button>
     <button class="btn iconbtn" id="themeBtn" title="切换深色 / 浅色模式" aria-label="切换深色 / 浅色模式"><span class="ic-moon">☾</span><span class="ic-sun">☀</span></button>
     <span class="pill" id="daemonPill" title=""><span class="dot" id="daemonDot"></span><span id="daemonText">检测中…</span></span>
     <select id="monthSel" title="统计月份"></select>
@@ -658,6 +661,31 @@
   </div>
 </div>
 <div id="tip"></div>
+<div id="settingsWrap" class="hidden">
+  <div class="alert bad" style="display:none"></div>
+  <div id="settingsCard" class="card" style="position:fixed;z-index:120;top:50%;left:50%;transform:translate(-50%,-50%);width:420px;max-width:92vw;box-shadow:0 18px 60px rgba(0,0,0,.28)">
+    <div class="card-h"><h2>设置</h2><button class="mini" id="settingsClose" style="margin-left:auto">✕</button></div>
+    <div class="card-b">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">桌面挂件</div>
+      <div class="chips" id="setWidgetOn" style="margin-bottom:14px">
+        <button class="chip" data-v="1">开启</button><button class="chip" data-v="0">关闭</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">置顶方式</div>
+      <div class="chips" id="setWidgetTop" style="margin-bottom:14px">
+        <button class="chip" data-v="1">始终置顶</button><button class="chip" data-v="0">普通桌面窗口</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">挂件尺寸</div>
+      <div class="chips" id="setWidgetSize" style="margin-bottom:6px">
+        <button class="chip" data-v="small">小窗 300×132</button><button class="chip" data-v="large">大窗 520×320（更多内容）</button>
+      </div>
+      <div class="hint" id="widgetState"></div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn primary" id="settingsSave">保存设置</button>
+        <button class="btn" id="settingsCancel">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -1640,6 +1668,49 @@ $('trendMode').querySelectorAll('.chip').forEach((b) => b.addEventListener('clic
 $('drawerClose').addEventListener('click', closeDrawer);
 $('drawerBack').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+const widgetState = { enabled: true, topmost: true, size: 'small' };
+function markChips(group, value) {
+  $(group).querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.v === String(value)));
+}
+$('gearBtn').addEventListener('click', async () => {
+  try {
+    const d = await api('/api/widget');
+    Object.assign(widgetState, d.widget || {});
+    markChips('setWidgetOn', widgetState.enabled ? '1' : '0');
+    markChips('setWidgetTop', widgetState.topmost ? '1' : '0');
+    markChips('setWidgetSize', widgetState.size);
+    $('widgetState').textContent = d.running ? '挂件运行中（设置 30 秒内自动生效）' : '挂件未运行，开启后自动拉起';
+    $('settingsWrap').classList.remove('hidden');
+  } catch (err) {
+    toast('读取设置失败：' + err.message);
+  }
+});
+['setWidgetOn', 'setWidgetTop', 'setWidgetSize'].forEach((gid) => {
+  $(gid).querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+    $(gid).querySelectorAll('.chip').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+});
+$('settingsSave').addEventListener('click', async () => {
+  const enabled = $('setWidgetOn').querySelector('.chip.active')?.dataset.v === '1';
+  const topmost = $('setWidgetTop').querySelector('.chip.active')?.dataset.v === '1';
+  const size = $('setWidgetSize').querySelector('.chip.active')?.dataset.v || 'small';
+  try {
+    await api('/api/widget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, topmost, size }),
+    });
+    $('settingsWrap').classList.add('hidden');
+    toast(enabled ? '挂件设置已保存（30 秒内生效）' : '挂件已关闭');
+    await loadSummary();
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  }
+});
+$('settingsClose').addEventListener('click', () => $('settingsWrap').classList.add('hidden'));
+$('settingsCancel').addEventListener('click', () => $('settingsWrap').classList.add('hidden'));
 
 $('themeBtn').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';

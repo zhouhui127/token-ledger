@@ -64,6 +64,36 @@ function currentMonth() {
 
 let miniCache = null;
 
+const DEFAULT_WIDGET = { enabled: true, topmost: true, size: 'small' };
+const WIDGET_EXE = path.join(HERE, '..', 'desktop', 'token-ledger-widget.exe');
+
+function widgetRunning() {
+  try {
+    const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq token-ledger-widget.exe', '/NH'], { encoding: 'utf8' });
+    return r.status === 0 && /token-ledger-widget\.exe/i.test(r.stdout || '');
+  } catch {
+    return false;
+  }
+}
+
+function startWidget() {
+  try {
+    if (!fs.existsSync(WIDGET_EXE)) return false;
+    spawn(WIDGET_EXE, [], { detached: true, stdio: 'ignore' }).unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stopWidget() {
+  try {
+    spawnSync('taskkill', ['/IM', 'token-ledger-widget.exe', '/F'], { encoding: 'utf8' });
+  } catch {
+    // 未运行
+  }
+}
+
 function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -205,6 +235,7 @@ function buildSummary(db, month) {
     budget,
     unpriced: unpricedModels(db, like),
     settings,
+    widget: { ...(settings.widget || DEFAULT_WIDGET), running: widgetRunning() },
     daemon: daemonStatus(),
     lastSync: readLastSync(),
     adapters: ADAPTERS.map((a) => {
@@ -761,10 +792,42 @@ function handle(req, res, db) {
     return;
   }
 
+  if (url.pathname === '/api/widget' && req.method === 'POST') {
+    readBody(req)
+      .then((body) => {
+        const payload = JSON.parse(body || '{}');
+        const cur = loadPricing().settings.widget || DEFAULT_WIDGET;
+        const next = { ...cur };
+        if (payload.enabled != null) next.enabled = Boolean(payload.enabled);
+        if (payload.topmost != null) next.topmost = Boolean(payload.topmost);
+        if (payload.size != null) {
+          if (!['small', 'large'].includes(payload.size)) {
+            sendJson(res, 400, { error: 'size 必须是 small 或 large' });
+            return;
+          }
+          next.size = payload.size;
+        }
+        saveSettings({ widget: next });
+        // 生效：关 → 结束挂件进程；开 → 未运行则拉起（设置会由挂件轮询 mini.txt 自应用）
+        if (next.enabled && !widgetRunning()) startWidget();
+        if (!next.enabled) stopWidget();
+        sendJson(res, 200, { ok: true, widget: next, running: widgetRunning() });
+      })
+      .catch((err) => sendJson(res, 400, { error: String(err?.message || err) }));
+    return;
+  }
+
+  if (url.pathname === '/api/widget') {
+    const w = loadPricing().settings.widget || DEFAULT_WIDGET;
+    sendJson(res, 200, { widget: w, running: widgetRunning() });
+    return;
+  }
+
   if (url.pathname === '/api/mini.txt') {
     // 挂件用纯文本载荷（key=value），避免 .NET Framework 侧解析 JSON
     const now = Date.now();
     let payload = miniCache && now - miniCache.at < 15000 ? miniCache.payload : null;
+    const widget = loadPricing().settings.widget || DEFAULT_WIDGET;
     if (!payload) {
       const { settings } = loadPricing();
       const today = todayIso();
@@ -799,6 +862,11 @@ function handle(req, res, db) {
       'est=' + (Number(c.estimatedCny) || 0),
       'date=' + payload.today,
       'time=' + new Date(payload.updatedAt).toTimeString().slice(0, 8),
+      'enabled=' + (widget.enabled ? 1 : 0),
+      'topmost=' + (widget.topmost ? 1 : 0),
+      'size=' + widget.size,
+      'hours=' + payload.hours.map((h) => h.hour + ':' + h.tokens).join(','),
+      'tools=' + payload.providers.map((x) => x.provider + ':' + x.tokens).join(','),
     ];
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(lines.join('\n'));
