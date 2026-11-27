@@ -57,7 +57,8 @@ try {
   check('WB 参考入估算层而非精确层', novSum.cost.byProvider.workbuddy.exactCny === 0 && novSum.cost.byProvider.workbuddy.estimatedCny > 0,
     `exact ${novSum.cost.byProvider.workbuddy.exactCny} / est ${novSum.cost.byProvider.workbuddy.estimatedCny.toFixed(2)}`);
   // CC 走百炼订阅：11 月 token 层为等价参考（估算层），精确层应为 0
-  const ccNov = await (await fetch(BASE + '/api/events?provider=claude-code&day=2026-11&limit=50')).json();
+  // 取整月 200 条（历史行稳定；避开守护进程刚入库、尚未重算的中间态）
+  const ccNov = await (await fetch(BASE + '/api/events?provider=claude-code&day=2026-11&limit=200')).json();
   const ccRows = ccNov.rows;
   const OK_CONF = ['reference', 'official', 'covered', 'credit'];
   const badConf = ccRows.filter((r) => r.price_confidence && !OK_CONF.includes(r.price_confidence)).length;
