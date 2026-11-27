@@ -276,13 +276,23 @@ internal sealed class WidgetForm : Form
             deltaCol = muted;
             deltaTxt = "暂无用量（昨日 " + FmtTok(GetD("yest")) + "）";
         }
-        float deltaY = mode == "small" ? 66 * s : mode == "medium" ? 74 * s : 82 * s;
-        using (Font fSmall = FitFont(g, deltaTxt, w - pad * 2, mode == "small" ? 8f : 9.5f, FontStyle.Regular))
+        float deltaY = mode == "medium" ? 74 * s : 82 * s;
+        using (Font fSmall = FitFont(g, deltaTxt, mode == "small" ? 100 * s : w - pad * 2, mode == "small" ? 8f : 9.5f, FontStyle.Regular))
         using (SolidBrush b = new SolidBrush(deltaCol))
-            g.DrawString(deltaTxt, fSmall, b, pad, deltaY);
+        {
+            if (mode == "small")
+            {
+                SizeF sz = g.MeasureString(deltaTxt, fSmall);
+                g.DrawString(deltaTxt, fSmall, b, w - pad - sz.Width, 44 * s);   // 与大数同行右对齐
+            }
+            else
+            {
+                g.DrawString(deltaTxt, fSmall, b, pad, deltaY);
+            }
+        }
 
         // ── 四分占比条
-        float barY = mode == "small" ? 90 * s : mode == "medium" ? 92 * s : 100 * s;
+        float barY = mode == "small" ? 58 * s : mode == "medium" ? 92 * s : 100 * s;
         float barH = mode == "small" ? 7 * s : mode == "medium" ? 9 * s : 10 * s;
         float x = pad, bw = w - pad * 2;
         for (int i = 0; i < 4; i++)
@@ -297,17 +307,41 @@ internal sealed class WidgetForm : Form
 
         if (mode == "small")
         {
-            // 小窗：费用 + 更新时间（单行）
+            // 小窗：24h 迷你图（无标签）+ 费用 + 更新时间
+            float miniTop = 72 * s, miniH = 26 * s;
+            double miniMax = 1; int miniPeak = -1;
+            for (int i = 0; i < hours.Count; i++)
+                if (hours[i].Value > miniMax) { miniMax = hours[i].Value; miniPeak = hours[i].Key; }
+            using (Pen pMini = new Pen(Color.FromArgb(52, 78, 68), Math.Max(1f, s)))
+                g.DrawLine(pMini, pad, miniTop + miniH, w - pad, miniTop + miniH);
+            float miniColW = (w - pad * 2) / 24f;
+            for (int hr = 0; hr < 24; hr++)
+            {
+                double v = 0;
+                for (int i = 0; i < hours.Count; i++) if (hours[i].Key == hr) v = hours[i].Value;
+                float bh = (float)(v / miniMax * miniH);
+                if (bh > 0)
+                {
+                    using (SolidBrush b = new SolidBrush(hr == miniPeak ? Color.FromArgb(110, 150, 195) : Color.FromArgb(62, 104, 142)))
+                        g.FillRectangle(b, pad + miniColW * hr + 0.5f, miniTop + miniH - bh, Math.Max(1.5f, miniColW - 1), bh);
+                }
+            }
+            if (miniPeak >= 0)
+            {
+                using (Font fPk = new Font("Segoe UI", 7f, FontStyle.Regular))
+                using (SolidBrush b = new SolidBrush(faint))
+                    g.DrawString("峰值 " + miniPeak + "时", fPk, b, w - pad - 40 * s, miniTop - 9 * s);
+            }
             string costTxt = "费用 " + cost.ToString("C2");
             using (Font fC = FitFont(g, costTxt, w - pad * 2 - 80 * s, 8f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(muted))
-                g.DrawString(costTxt, fC, b, pad, 104 * s);
+                g.DrawString(costTxt, fC, b, pad, 112 * s);
             using (Font fU = new Font("Segoe UI", 7.5f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(faint))
             {
                 string upd = "更新 " + Get("time");
                 SizeF sz = g.MeasureString(upd, fU);
-                g.DrawString(upd, fU, b, w - pad - sz.Width, 105 * s);
+                g.DrawString(upd, fU, b, w - pad - sz.Width, 113 * s);
             }
             return;
         }
