@@ -1,6 +1,10 @@
 node_modules/
 dist/
 docs/*.png
+!docs/shot-overview.png
+!docs/shot-widget.png
+!docs/shot-settings.png
+!docs/shot-compare.png
 *.log
 .DS_Store
 desktop/*.lnk

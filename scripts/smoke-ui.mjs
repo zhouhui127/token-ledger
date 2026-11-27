@@ -193,6 +193,17 @@ try {
   check('小窗页面渲染', miniBig && miniBig !== '–', miniBig);
   await miniPage.close();
 
+  // 1j2. 月历热力图
+  const calCells = await page.locator('#calGrid .calCell').count();
+  check('月历热力图渲染', calCells >= 28, `${calCells} 格`);
+  if (calCells > 0) {
+    await page.locator('#calGrid .calCell').nth(10).click();
+    await page.waitForSelector('#drawerBody table', { timeout: 8000 });
+    check('热力图钻取当日详情', (await page.textContent('#drawerBody')).includes('当日详情'));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+  }
+
   // 1k. 设置面板 + 挂件设置接口
   const w0 = await (await fetch(BASE + '/api/widget')).json();
   check('挂件设置接口', w0.widget && typeof w0.widget.enabled === 'boolean' && !!w0.widget.size, JSON.stringify(w0.widget));

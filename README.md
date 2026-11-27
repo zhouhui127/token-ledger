@@ -45,6 +45,16 @@ npm run launch       # 命令行等价入口（--check 只确保服务不开窗�
   数据取 `/api/mini.txt`（key=value 纯文本，免 JSON 依赖）。
 - 优雅重启：`POST /api/restart`（服务更新后无需杀进程）
 
+## 截图
+
+| 总览 | 桌面挂件（小窗） |
+|---|---|
+| ![总览](docs/shot-overview.png) | ![挂件](docs/shot-widget.png) |
+
+| 设置面板 | 模型对比 |
+|---|---|
+| ![设置](docs/shot-settings.png) | ![对比](docs/shot-compare.png) |
+
 ## 快速开始
 
 ```bash

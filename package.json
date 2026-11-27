@@ -1,6 +1,6 @@
 {
   "name": "token-dashboard",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "Local-first AI agent token usage collector",
@@ -27,6 +27,7 @@
     "launch": "node --disable-warning=ExperimentalWarning scripts/launch.mjs",
     "launch:mini": "node --disable-warning=ExperimentalWarning scripts/launch-mini.mjs",
     "shortcut": "powershell -File scripts/install-shortcut.ps1",
-    "dist": "node scripts/make-dist.mjs"
+    "dist": "node scripts/make-dist.mjs",
+    "verify": "npm run accept && npm run smoke"
   }
 }
