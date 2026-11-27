@@ -161,6 +161,38 @@ try {
   await page.evaluate(() => loadSummary());
   await page.waitForTimeout(500);
 
+  // 1j. 每日维度 + 悬浮小窗
+  const today = new Date().toISOString().slice(0, 10);
+  const day = await (await fetch(BASE + '/api/day?date=' + today)).json();
+  check('日聚合接口', day.totals && Array.isArray(day.providers) && Array.isArray(day.hours) && Array.isArray(day.models));
+  const from = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
+  const rng = await (await fetch(BASE + '/api/range?from=' + from + '&to=' + today)).json();
+  check('区间聚合接口', rng.days.length === 7 && rng.series.length > 0 && rng.providers.length > 0);
+  const mini = await (await fetch(BASE + '/api/mini')).json();
+  check('小窗接口', mini.totals && Array.isArray(mini.hours) && Array.isArray(mini.providers) && mini.updatedAt > 0);
+
+  await page.click('#rangeBar .chip[data-r="7d"]');
+  await page.waitForFunction(() => document.getElementById('rangeHint').textContent.includes('区间'), { timeout: 10000 });
+  check('区间切换(近7日)', (await page.textContent('#rangeHint')).includes('区间'));
+  await page.click('#rangeBar .chip[data-r="today"]');
+  await page.waitForTimeout(800);
+  check('区间切换(今日)', (await page.textContent('#rangeHint')).includes('区间'));
+  await page.click('#rangeBar .chip[data-r="month"]');
+  await page.waitForTimeout(1200);
+
+  await page.locator('#trendWrap rect[data-day]').first().click();
+  await page.waitForSelector('#drawerBody table', { timeout: 10000 });
+  check('日钻取抽屉', (await page.textContent('#drawerBody')).includes('当日详情'));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+
+  const miniPage = await browser.newPage();
+  await miniPage.goto(BASE + '/mini', { waitUntil: 'domcontentloaded' });
+  await miniPage.waitForSelector('#spark svg', { timeout: 10000 });
+  const miniBig = await miniPage.textContent('#big');
+  check('小窗页面渲染', miniBig && miniBig !== '–', miniBig);
+  await miniPage.close();
+
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
   await page.waitForTimeout(400);

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Token Ledger Mini · 今日</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/icons/icon-64.png">
+<style>
+  :root {
+    --paper:#F6F5F1; --card:#FFFFFF; --ink:#1E241E; --muted:#6B7268; --faint:#9AA096;
+    --line:#E4E1D8; --line-soft:#EFEDE6; --accent:#2F6B5A; --accent-soft:#E8F0EC;
+    --c-fresh:#5B84A8; --c-cacheread:#A8C5B8; --c-cachewrite:#D9A441; --c-output:#2F6B5A;
+    color-scheme: light;
+  }
+  [data-theme="dark"] {
+    --paper:#141714; --card:#1C201B; --ink:#E9E7DF; --muted:#A0A79B; --faint:#71786E;
+    --line:#2E332C; --line-soft:#262B24; --accent:#7CC4A4; --accent-soft:#233529;
+    --c-fresh:#7FA8CC; --c-cacheread:#5E8F7C; --c-cachewrite:#E0B45C; --c-output:#7CC4A4;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--paper); color: var(--ink); }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 13px; line-height: 1.5; padding: 14px 16px; font-variant-numeric: tabular-nums;
+  }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; cursor: pointer; }
+  .head .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); flex: none; }
+  .head h1 { font-size: 13px; font-weight: 650; flex: 1; }
+  .head .when { font-size: 11px; color: var(--faint); }
+  .big { font-size: 30px; font-weight: 700; letter-spacing: -.5px; line-height: 1.15; }
+  .delta { font-size: 12px; margin-left: 6px; font-weight: 600; }
+  .up { color: #C0654F; } .down { color: #3D9970; }
+  .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .splitbar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; margin: 10px 0 6px; background: var(--line-soft); }
+  .splitbar i { display: block; height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 10.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  .card { margin-top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; }
+  .card h2 { font-size: 11px; color: var(--faint); font-weight: 600; margin-bottom: 6px; }
+  .cost { display: flex; justify-content: space-between; font-size: 12px; }
+  .cost b { font-weight: 650; }
+  .tools { display: flex; flex-direction: column; gap: 5px; }
+  .tool { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+  .tool .bar { flex: 1; height: 6px; background: var(--line-soft); border-radius: 3px; overflow: hidden; }
+  .tool .bar i { display: block; height: 100%; background: var(--c-output); }
+  .tool .n { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 62px; text-align: right; }
+  .foot { margin-top: 11px; font-size: 10.5px; color: var(--faint); display: flex; justify-content: space-between; }
+  .link { color: var(--accent); cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="head" id="head">
+    <span class="mark"></span>
+    <h1>今日 token</h1>
+    <span class="when" id="when">–</span>
+  </div>
+  <div class="big" id="big">–</div>
+  <div class="sub" id="sub">–</div>
+  <div class="splitbar" id="split"></div>
+  <div class="legend" id="legend"></div>
+  <div class="card">
+    <h2>费用（折 CNY）</h2>
+    <div class="cost"><span>精确</span><b id="cExact">–</b></div>
+    <div class="cost"><span>估算</span><b id="cEst">–</b></div>
+  </div>
+  <div class="card">
+    <h2>24 小时分布</h2>
+    <div id="spark"></div>
+  </div>
+  <div class="card">
+    <h2>分工具</h2>
+    <div class="tools" id="tools"></div>
+  </div>
+  <div class="foot">
+    <span class="link" id="openMain">点击标题打开主看板 →</span>
+    <span id="updated">–</span>
+  </div>
+<script>
+'use strict';
+try {
+  var t = localStorage.getItem('tl-theme');
+  if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+} catch (e) { document.documentElement.dataset.theme = 'light'; }
+
+var COLORS = { input_fresh: 'var(--c-fresh)', cache_read: 'var(--c-cacheread)', cache_write: 'var(--c-cachewrite)', output: 'var(--c-output)' };
+var LABELS = { input_fresh: '新输入', cache_read: '缓存读', cache_write: '缓存写', output: '输出' };
+var $ = function (id) { return document.getElementById(id); };
+function fmtTok(n) {
+  n = Number(n || 0);
+  if (n >= 1e8) return (n / 1e8).toFixed(2) + ' 亿';
+  if (n >= 1e4) return (n / 1e4).toFixed(1) + ' 万';
+  return n.toLocaleString('en-US');
+}
+function fmtInt(n) { return Number(n || 0).toLocaleString('en-US'); }
+function fmtMoney(n) { return '¥' + Number(n || 0).toFixed(2); }
+
+function render(d) {
+  var t = d.totals || {};
+  $('big').innerHTML = fmtTok(t.tokens);
+  var delta = '';
+  if (Number(t.tokens) > 0 && d.deltaPct != null) {
+    var up = d.deltaPct >= 0;
+    delta = '<span class="delta ' + (up ? 'up' : 'down') + '">' + (up ? '↑' : '↓') + ' ' + Math.abs(d.deltaPct * 100).toFixed(0) + '%</span>';
+  }
+  $('big').innerHTML += delta;
+  $('sub').textContent = fmtInt(t.events) + ' 次请求 · 缓存读 ' + fmtTok(t.cache_read) + ' · 输出 ' + fmtTok(t.output);
+  var tot = Number(t.tokens) || 1;
+  $('split').innerHTML = ['input_fresh', 'cache_read', 'cache_write', 'output'].map(function (k) {
+    return '<i style="width:' + ((Number(t[k] || 0) / tot * 100).toFixed(2)) + '%;background:' + COLORS[k] + '"></i>';
+  }).join('');
+  $('legend').innerHTML = ['input_fresh', 'cache_read', 'cache_write', 'output'].map(function (k) {
+    return '<span><i class="sw" style="background:' + COLORS[k] + '"></i>' + LABELS[k] + ' ' + fmtTok(t[k]) + '</span>';
+  }).join('');
+  var c = d.cost || {};
+  $('cExact').textContent = fmtMoney(c.exactCny);
+  $('cEst').textContent = fmtMoney(c.estimatedCny) + (c.unpricedEvents ? '（待确认 ' + fmtInt(c.unpricedEvents) + '）' : '');
+  // 24h 迷你柱
+  var hours = d.hours || [];
+  var hmax = Math.max(1, hours.reduce(function (a, h) { return Math.max(a, Number(h.tokens || 0)); }, 0));
+  if (!hours.length) {
+    $('spark').innerHTML = '<div style="font-size:11.5px;color:var(--faint);padding:6px 0">今日暂无用量' +
+      (d.yesterday && d.yesterday.tokens ? '（昨日 ' + fmtTok(d.yesterday.tokens) + '）' : '') + '</div>';
+  } else {
+    var W = 320, H = 46;
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block">';
+    var n = 24, bw = W / n;
+    for (var i = 0; i < n; i++) {
+      var h = hours.filter(function (x) { return Number(x.hour) === i; })[0];
+      var v = h ? Number(h.tokens || 0) : 0;
+      var bh = Math.max(v > 0 ? 2 : 0, (v / hmax) * (H - 8));
+      if (bh > 0) svg += '<rect x="' + (i * bw + 1) + '" y="' + (H - bh) + '" width="' + (bw - 2) + '" height="' + bh + '" rx="1.5" fill="' + COLORS.cache_read + '"><title>' + i + '时 ' + fmtTok(v) + '</title></rect>';
+    }
+    svg += '</svg>';
+    $('spark').innerHTML = svg;
+  }
+  // 分工具
+  var prov = d.providers || [];
+  var pmax = Math.max(1, prov.reduce(function (a, p) { return Math.max(a, Number(p.tokens || 0)); }, 0));
+  $('tools').innerHTML = prov.map(function (p) {
+    return '<div class="tool"><span style="min-width:96px">' + (p.provider === 'claude-code' ? 'Claude Code' : p.provider === 'workbuddy' ? 'WorkBuddy' : p.provider) + '</span>' +
+      '<span class="bar"><i style="width:' + (Number(p.tokens || 0) / pmax * 100).toFixed(1) + '%"></i></span>' +
+      '<span class="n">' + fmtTok(p.tokens) + '</span></div>';
+  }).join('') || '<span style="color:var(--faint)">今日暂无用量</span>';
+  $('when').textContent = d.today || '';
+  $('updated').textContent = '更新 ' + new Date(d.updatedAt).toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+function load() {
+  fetch('/api/mini').then(function (r) { return r.json(); }).then(render).catch(function (e) {
+    $('sub').textContent = '加载失败：' + e.message;
+  });
+}
+load();
+setInterval(load, 60000);
+$('head').addEventListener('click', function () { window.open('/', '_blank'); });
+$('openMain').addEventListener('click', function () { window.open('/', '_blank'); });
+</script>
+</body>
+</html>

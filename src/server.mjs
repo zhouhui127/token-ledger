@@ -8,6 +8,11 @@ import { loadCursor, saveCursor } from './core/cursor.mjs';
 import {
   costSplitRows,
   createImportBatch,
+  dayByHour,
+  dayByModel,
+  dayByProvider,
+  dayCostRows,
+  dayTotalsFor,
   dayCostSplit,
   distinctModels,
   eventsPage,
@@ -28,6 +33,13 @@ import {
   providerDaySeries,
   providerDayTotals,
   providerHealth,
+  rangeCostByDay,
+  rangeCostSplit,
+  rangeModels,
+  rangeProviders,
+  rangeSeries,
+  rangeTotals,
+  rangeUnpriced,
   sessionDetail,
   sessionTotals,
   undoImportBatch,
@@ -48,6 +60,30 @@ const INDEX_HTML = path.join(HERE, 'web', 'index.html');
 function currentMonth() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+let miniCache = null;
+
+function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function shiftDays(iso, delta) {
+  const d = new Date(`${iso}T00:00:00`);
+  d.setDate(d.getDate() + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function dateList(from, to) {
+  const out = [];
+  let cur = from;
+  let guard = 0;
+  while (cur <= to && guard++ < 400) {
+    out.push(cur);
+    cur = shiftDays(cur, 1);
+  }
+  return out;
 }
 
 function prevMonth(month) {
@@ -278,6 +314,34 @@ function validatePriceEntry(e) {
 
 function handle(req, res, db) {
   const url = new URL(req.url, 'http://127.0.0.1');
+
+  if (url.pathname === '/api/restart' && req.method === 'POST') {
+    sendJson(res, 200, { ok: true, restarting: true });
+    setTimeout(() => {
+      spawn(
+        process.execPath,
+        [path.join(HERE, 'index.mjs'), 'web', '--port', String(process.env.TOKEN_DASHBOARD_PORT || 7789), '--no-open', '--no-sync'],
+        { detached: true, stdio: 'ignore', cwd: path.join(HERE, '..') },
+      ).unref();
+      process.exit(0);
+    }, 250);
+    return;
+  }
+
+  if (url.pathname === '/mini' || url.pathname === '/mini.html') {
+    try {
+      const html = fs.readFileSync(path.join(HERE, 'web', 'mini.html'));
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(html);
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(`读取小窗页面失败: ${err.message}`);
+    }
+    return;
+  }
 
   if (url.pathname === '/' || url.pathname === '/index.html') {
     try {
@@ -651,6 +715,79 @@ function handle(req, res, db) {
     return;
   }
 
+  if (url.pathname === '/api/day') {
+    const date = url.searchParams.get('date') || todayIso();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      sendJson(res, 400, { error: 'date 需要 YYYY-MM-DD' });
+      return;
+    }
+    const { settings } = loadPricing();
+    sendJson(res, 200, {
+      date,
+      totals: dayTotalsFor(db, date),
+      providers: dayByProvider(db, date),
+      hours: dayByHour(db, date),
+      models: dayByModel(db, date),
+      cost: foldCost(dayCostRows(db, date), settings),
+      settings,
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/range') {
+    const to = url.searchParams.get('to') || todayIso();
+    const from = url.searchParams.get('from') || shiftDays(to, -6);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+      sendJson(res, 400, { error: 'from/to 需要 YYYY-MM-DD 且 from <= to' });
+      return;
+    }
+    const { settings } = loadPricing();
+    const days = dateList(from, to);
+    sendJson(res, 200, {
+      label: `${from} ~ ${to}`,
+      from,
+      to,
+      totals: rangeTotals(db, from, to),
+      days,
+      series: rangeSeries(db, from, to),
+      providers: rangeProviders(db, from, to),
+      models: rangeModels(db, from, to, 20),
+      unpriced: rangeUnpriced(db, from, to),
+      cost: foldCost(rangeCostSplit(db, from, to), settings),
+      costSeries: foldDayCost(rangeCostByDay(db, from, to), settings),
+      settings,
+      generatedAt: Date.now(),
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/mini') {
+    const now = Date.now();
+    if (miniCache && now - miniCache.at < 30000) {
+      sendJson(res, 200, miniCache.payload);
+      return;
+    }
+    const { settings } = loadPricing();
+    const today = todayIso();
+    const yesterday = shiftDays(today, -1);
+    const t = dayTotalsFor(db, today);
+    const y = dayTotalsFor(db, yesterday);
+    const payload = {
+      today: today,
+      updatedAt: now,
+      totals: t,
+      yesterday: { totals: y },
+      deltaPct: Number(y.tokens) > 0 ? (Number(t.tokens) - Number(y.tokens)) / Number(y.tokens) : null,
+      hours: dayByHour(db, today),
+      providers: dayByProvider(db, today).slice(0, 3),
+      cost: foldCost(dayCostRows(db, today), settings),
+      settings: { fxUsdToCny: settings.fxUsdToCny },
+    };
+    miniCache = { at: now, payload };
+    sendJson(res, 200, payload);
+    return;
+  }
+
   if (url.pathname === '/api/compare') {
     const month = url.searchParams.get('month') || currentMonth();
     const like = `${month}%`;
@@ -890,6 +1027,22 @@ export function startServer({ port = 7788, open = true, syncOnStart = true } = {
     console.log(`数据库: ${DB_PATH}`);
     console.log('Ctrl+C 退出\n');
     if (open) openBrowser(url);
+  });
+
+  // 小窗专用端口（同进程同路由）：与主窗口不同 origin，Chromium 才会开独立 app 窗而非并入主窗
+  const miniPort = Number(process.env.TOKEN_DASHBOARD_MINI_PORT || port + 1);
+  const miniServer = http.createServer((req, res) => {
+    try {
+      handle(req, res, db);
+    } catch (err) {
+      sendJson(res, 500, { error: String(err?.message || err) });
+    }
+  });
+  miniServer.on('error', (err) => {
+    if (err.code !== 'EADDRINUSE') console.error(`小窗端口 ${miniPort} 监听失败: ${err.message}`);
+  });
+  miniServer.listen(miniPort, '127.0.0.1', () => {
+    console.log(`悬浮小窗端口: http://127.0.0.1:${miniPort}/mini`);
   });
 
   return server;

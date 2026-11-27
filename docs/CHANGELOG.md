@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.5.0 — 2026-11-27（每日维度 + 桌面悬浮小窗）
+
+- 每日维度：/api/day（当日四分+分工具+24h分布+分模型+费用）、/api/range（任意区间汇总）、
+  /api/mini（小窗紧凑载荷，30s 缓存）；总览加「本月/近7日/今日」区间切换
+- 日钻取：趋势图点任意一天 → 抽屉显示当日详情（复用现有抽屉组件）
+- 桌面悬浮小窗：src/web/mini.html 独立精简页 + /mini 路由 + launch-mini.mjs +
+  position-mini.ps1（右上角定位 + HWND_TOPMOST + SWP_NOACTIVATE）+ 桌面「Token Ledger 小窗」快捷方式
+- 主进程同端口组：7789（主看板）/ 7790（小窗）双监听同路由
+- POST /api/restart 优雅重启（避免外部按 PID 杀进程）
+- 关键技术结论（Chromium/Windows）：
+  ① **同 origin 的 --app 会被并入已有 app 窗口开标签页**→小窗必须用独立 origin(端口)
+  ② PowerShell 进程 DPI-unaware，SetProcessDPIAware 在有清单声明时失败→按 GetDpiForWindow
+     比例把虚拟化工作区换算成物理像素（200% 机器差一半）
+  ③ 窗口标题含中文时 FindWindowW 精确匹配对编码敏感→标题里放 ASCII 标记再匹配
+  ④ Edge --window-size 被忽略，必须用 SetWindowPos 改尺寸
+  ⑤ 最小化窗口 SetWindowPos 会停在 -16000,-16000→先 ShowWindow(SW_RESTORE)
+- 验收：冒烟 62/62（新增日聚合/区间聚合/小窗接口/区间切换/日钻取/小窗页渲染 6 项）、验收 11/11
+
 ## v1.4.1 — 2026-11-25（升级生效修复）
 
 - **install.ps1 升级场景先停旧 web + 旧守护再启新**：此前覆盖文件后 autostart/launch

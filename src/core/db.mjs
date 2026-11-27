@@ -495,3 +495,117 @@ export function modelSessions(db, model, like, limit = 10) {
     GROUP BY session_id ORDER BY tokens DESC LIMIT ?
   `).all(model, like, limit);
 }
+
+// ---- v1.5 每日 / 区间聚合 ----
+
+const TOKEN_COLS = `COUNT(*) AS events,
+  COALESCE(SUM(input_fresh),0) AS input_fresh,
+  COALESCE(SUM(output),0) AS output,
+  COALESCE(SUM(cache_read),0) AS cache_read,
+  COALESCE(SUM(cache_write),0) AS cache_write,
+  COALESCE(SUM(total_tokens),0) AS tokens,
+  COALESCE(SUM(thinking),0) AS thinking,
+  COALESCE(SUM(credit),0) AS credit,
+  COUNT(DISTINCT session_id) AS sessions,
+  COUNT(DISTINCT day) AS active_days`;
+
+export function dayTotalsFor(db, date) {
+  return db.prepare(`SELECT ${TOKEN_COLS} FROM usage_event WHERE day = ?`).get(date);
+}
+
+export function dayByProvider(db, date) {
+  return db.prepare(`
+    SELECT provider, COUNT(*) AS events, SUM(total_tokens) AS tokens,
+           SUM(input_fresh) AS input_fresh, SUM(cache_read) AS cache_read,
+           SUM(output) AS output, COALESCE(SUM(credit),0) AS credit
+    FROM usage_event WHERE day = ? GROUP BY provider ORDER BY tokens DESC
+  `).all(date);
+}
+
+export function dayByHour(db, date) {
+  return db.prepare(`
+    SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+           COUNT(*) AS events, SUM(total_tokens) AS tokens
+    FROM usage_event WHERE day = ? GROUP BY hour ORDER BY hour
+  `).all(date);
+}
+
+export function dayByModel(db, date, limit = 10) {
+  return db.prepare(`
+    SELECT model, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens
+    FROM usage_event WHERE day = ? GROUP BY model, provider ORDER BY tokens DESC LIMIT ?
+  `).all(date, limit);
+}
+
+export function dayCostRows(db, date) {
+  return db.prepare(`
+    SELECT cost_estimated,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny,
+           COALESCE(SUM(credit),0) AS credit,
+           SUM(CASE WHEN cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL
+                    AND COALESCE(price_confidence,'') <> 'covered' THEN 1 ELSE 0 END) AS unpriced
+    FROM usage_event WHERE day = ? GROUP BY cost_estimated
+  `).all(date);
+}
+
+export function rangeTotals(db, from, to) {
+  return db.prepare(`SELECT ${TOKEN_COLS} FROM usage_event WHERE day BETWEEN ? AND ?`).get(from, to);
+}
+
+export function rangeSeries(db, from, to) {
+  return db.prepare(`
+    SELECT day, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens,
+           SUM(input_fresh) AS input_fresh, SUM(cache_read) AS cache_read,
+           SUM(cache_write) AS cache_write, SUM(output) AS output
+    FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY day, provider ORDER BY day
+  `).all(from, to);
+}
+
+export function rangeProviders(db, from, to) {
+  return db.prepare(`
+    SELECT provider, COUNT(*) AS events, SUM(total_tokens) AS tokens,
+           SUM(input_fresh) AS input_fresh, SUM(cache_read) AS cache_read,
+           SUM(output) AS output, COALESCE(SUM(credit),0) AS credit
+    FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY provider ORDER BY tokens DESC
+  `).all(from, to);
+}
+
+export function rangeModels(db, from, to, limit = 20) {
+  return db.prepare(`
+    SELECT model, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens,
+           COALESCE(SUM(cost_usd),0) AS cost_usd, COALESCE(SUM(cost_cny),0) AS cost_cny
+    FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY model, provider ORDER BY tokens DESC LIMIT ?
+  `).all(from, to, limit);
+}
+
+export function rangeUnpriced(db, from, to) {
+  return db.prepare(`
+    SELECT model, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens
+    FROM usage_event
+    WHERE day BETWEEN ? AND ? AND cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL
+      AND COALESCE(price_confidence,'') <> 'covered'
+    GROUP BY model, provider ORDER BY tokens DESC
+  `).all(from, to);
+}
+
+export function rangeCostSplit(db, from, to) {
+  return db.prepare(`
+    SELECT cost_estimated,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny,
+           COALESCE(SUM(credit),0) AS credit,
+           SUM(CASE WHEN cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL
+                    AND COALESCE(price_confidence,'') <> 'covered' THEN 1 ELSE 0 END) AS unpriced
+    FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY cost_estimated
+  `).all(from, to);
+}
+
+export function rangeCostByDay(db, from, to) {
+  return db.prepare(`
+    SELECT day, cost_estimated,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny
+    FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY day, cost_estimated ORDER BY day
+  `).all(from, to);
+}

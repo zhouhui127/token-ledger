@@ -342,6 +342,13 @@
 
   <!-- ============ 总览 ============ -->
   <section id="tab-overview">
+    <div class="filters" id="rangeBar">
+      <span style="font-size:12px;color:var(--muted)">时间范围</span>
+      <button class="chip active" data-r="month">本月</button>
+      <button class="chip" data-r="7d">近 7 日</button>
+      <button class="chip" data-r="today">今日</button>
+      <span class="sub" id="rangeHint" style="font-size:12px;color:var(--faint)"></span>
+    </div>
     <div class="kpis">
       <div class="card kpi">
         <div class="label"><span>本月总 token</span><span id="kTokEvents"></span></div>
@@ -369,7 +376,7 @@
 
     <div class="card trendcard">
       <div class="card-h">
-        <h2>每日消耗</h2><span class="sub" id="trendSub">按 token 类型堆叠</span>
+        <h2>每日消耗</h2><span class="sub" id="trendSub">按 token 类型堆叠 · 点柱看当日详情</span>
         <div class="chips" id="trendMode">
           <button class="chip active" data-m="token">token</button>
           <button class="chip" data-m="cost">费用¥</button>
@@ -670,7 +677,7 @@ const PROVIDER_LABEL = { 'claude-code':'Claude Code', workbuddy:'WorkBuddy', ope
 const plabel = (p) => PROVIDER_LABEL[p] || p;
 
 const state = {
-  tab: 'overview', month: '', summary: null, prices: null,
+  tab: 'overview', month: '', summary: null, prices: null, view: null, range: 'month',
   trendFilter: '', trendMode: 'token',
   ev: { provider:'', model:'', day:'', offset:0, limit:50, total:0 },
   userEntries: [],
@@ -717,8 +724,15 @@ async function loadSummary() {
   const q = state.month ? ('?month=' + encodeURIComponent(state.month)) : '';
   const s = await api('/api/summary' + q);
   state.summary = s;
+  state.view = s;
   if (!state.month) state.month = s.month;
   renderMonthSel(s);
+  renderAll();
+}
+
+function renderAll() {
+  const s = state.view || state.summary;
+  if (!s) return;
   renderDaemon(s.daemon);
   renderAlerts(s);
   renderKpis(s);
@@ -727,7 +741,50 @@ async function loadSummary() {
   renderModels(s);
   renderSessions(s);
   renderUnpricedOverview(s);
-  $('foot').textContent = `数据库：${s.dbPath} · 全部数据仅保存在本机 · 页面生成于 ${new Date(s.generatedAt).toLocaleString('zh-CN', { hour12: false })}`;
+  $('foot').textContent = `数据库：${(s.dbPath || (state.summary && state.summary.dbPath)) || ''} · 全部数据仅保存在本机 · 页面生成于 ${new Date(s.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`;
+}
+
+function isoToday(offset = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 区间视图：近 7 日 / 今日 —— 复用同一套渲染 */
+async function loadRange(range) {
+  state.range = range;
+  $('rangeBar').querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.r === range));
+  if (range === 'month') {
+    await loadSummary();
+    $('rangeHint').textContent = '';
+    return;
+  }
+  const from = range === 'today' ? isoToday() : isoToday(-6);
+  const to = isoToday();
+  const p = await api('/api/range?from=' + from + '&to=' + to);
+  const totals = p.totals || {};
+  const prompt = Number(totals.input_fresh || 0) + Number(totals.cache_read || 0);
+  totals.cache_hit = prompt > 0 ? Number(totals.cache_read || 0) / prompt : 0;
+  state.view = {
+    month: p.label,
+    months: (state.summary && state.summary.months) || [],
+    totals,
+    days: p.days,
+    series: p.series,
+    providers: p.providers,
+    models: p.models,
+    sessions: [],
+    cost: p.cost,
+    costSeries: p.costSeries,
+    unpriced: p.unpriced,
+    settings: p.settings,
+    daemon: state.summary && state.summary.daemon,
+    lastSync: state.summary && state.summary.lastSync,
+    dbPath: state.summary && state.summary.dbPath,
+    generatedAt: p.generatedAt,
+  };
+  $('rangeHint').textContent = `区间 ${p.from} ~ ${p.to}（${p.days.length} 天）· 点趋势图某天可看当日详情`;
+  renderAll();
 }
 
 function renderMonthSel(s) {
@@ -891,6 +948,8 @@ function renderTrend(s) {
       showTip(ev, `<b>${day}</b>${rows}<div>合计：<b>${fmtVal(sumDay(d))}</b></div>`);
     });
     r.addEventListener('mouseleave', hideTip);
+    r.addEventListener('click', () => openDay(r.dataset.day));
+    r.style.cursor = 'pointer';
   });
 }
 
@@ -1041,6 +1100,62 @@ async function openSession(id) {
   }
 }
 function closeDrawer() { $('drawerWrap').classList.remove('open'); }
+
+/** 日钻取：趋势图点某天 → 当日详情抽屉 */
+async function openDay(date) {
+  $('drawerWrap').classList.add('open');
+  $('drawerBody').innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const d = await api('/api/day?date=' + encodeURIComponent(date));
+    const t = d.totals || {};
+    const P = palette();
+    const parts = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+    const tot = Number(t.tokens) || 1;
+    const split = parts.map((k) => `<i style="width:${(Number(t[k] || 0) / tot * 100).toFixed(2)}%;background:${P[k]}"></i>`).join('');
+    const legend = parts.map((k) => `<span><i class="sw" style="background:${P[k]}"></i>${LABELS[k]} ${fmtTok(t[k])}</span>`).join('');
+    const prompt = Number(t.input_fresh || 0) + Number(t.cache_read || 0);
+    const hit = prompt > 0 ? ((Number(t.cache_read || 0) / prompt) * 100).toFixed(1) + '%' : '–';
+    const hours = d.hours || [];
+    const hmax = Math.max(1, ...hours.map((h) => Number(h.tokens || 0)));
+    const hbars = hours.map((h) => {
+      const w = Math.max(2, (Number(h.tokens || 0) / hmax) * 34);
+      return `<div style="display:flex;align-items:center;gap:4px">
+        <span style="font-size:10px;color:var(--faint);width:20px;text-align:right">${String(h.hour).padStart(2, '0')}</span>
+        <i style="display:block;width:${w}px;height:9px;background:${P.cache_read};border-radius:2px"></i>
+        <span style="font-size:10px;color:var(--faint)">${fmtTok(h.tokens)}</span></div>`;
+    }).join('');
+    const rows = (d.providers || []).map((p) => `<tr>
+      <td>${esc(plabel(p.provider))}</td>
+      <td class="r num">${fmtInt(p.events)}</td>
+      <td class="r num">${fmtTok(p.tokens)}</td>
+      <td class="r num">${Number(p.credit) > 0 ? 'credit ' + Number(p.credit).toFixed(1) : '–'}</td>
+    </tr>`).join('');
+    const mrows = (d.models || []).slice(0, 8).map((m) => `<tr>
+      <td>${esc(m.model)}</td>
+      <td>${esc(plabel(m.provider))}</td>
+      <td class="r num">${fmtTok(m.tokens)}</td>
+    </tr>`).join('');
+    const c = d.cost || {};
+    $('drawerBody').innerHTML = `
+      <h3>${esc(date)} 当日详情</h3>
+      <div class="dsub">${fmtInt(t.events)} 次请求 · ${fmtInt(t.sessions)} 个会话 · 缓存命中率 ${hit}</div>
+      <div class="dtotals">
+        <div><b class="num">${fmtTok(t.tokens)}</b>总 token</div>
+        <div><b class="num">${fmtMoney(c.exactCny + c.estimatedCny)}</b>费用≈¥</div>
+        <div><b class="num">${fmtInt(c.unpricedEvents || 0)}</b>待确认</div>
+      </div>
+      <div class="splitbar">${split}</div>
+      <div class="legend" style="margin-bottom:12px">${legend}</div>
+      <h4 style="font-size:12.5px;margin:10px 0 4px">分工具</h4>
+      <table><thead><tr><th>工具</th><th class="r">请求</th><th class="r">token</th><th class="r">credit</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="empty">无数据</td></tr>'}</tbody></table>
+      <h4 style="font-size:12.5px;margin:12px 0 4px">24 小时分布</h4>
+      <div style="display:flex;flex-direction:column;gap:3px">${hbars || '<div class="empty">无数据</div>'}</div>
+      <h4 style="font-size:12.5px;margin:12px 0 4px">分模型</h4>
+      <table><thead><tr><th>模型</th><th>工具</th><th class="r">token</th></tr></thead><tbody>${mrows || '<tr><td colspan="3" class="empty">无数据</td></tr>'}</tbody></table>`;
+  } catch (err) {
+    $('drawerBody').innerHTML = `<div class="empty">加载失败：${esc(err.message)}</div>`;
+  }
+}
 
 function renderUnpricedOverview(s) {
   const list = s.unpriced || [];
@@ -1537,10 +1652,14 @@ $('themeBtn').addEventListener('click', () => {
 $('monthSel').addEventListener('change', () => {
   state.month = $('monthSel').value;
   state.ev.offset = 0;
-  loadSummary().catch((e) => toast(e.message));
+  loadRange('month').catch((e) => toast(e.message));
   if (state.tab === 'models') loadModel().catch((e) => toast(e.message));
   if (state.tab === 'compare') loadCompare().catch((e) => toast(e.message));
 });
+
+$('rangeBar').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+  loadRange(b.dataset.r).catch((e) => toast(e.message));
+}));
 
 $('modelSel').addEventListener('change', () => {
   state.model = $('modelSel').value;
