@@ -287,6 +287,52 @@ export function hourTotals(db, like) {
   `).all(like);
 }
 
+/**
+ * 24 小时消耗（v1.10.0）：按小时 × provider × 费用精确度分组，
+ * token 四分与费用两分都带出来 → 前端既能按 token 类型堆叠、也能切费用模式。
+ * like 支持 'YYYY-MM%'（整月/区间按天 LIKE）或 'YYYY-MM-DD'（单日）。
+ */
+export function hourSeries(db, like) {
+  return db.prepare(`
+    SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+           provider,
+           cost_estimated,
+           COUNT(*) AS events,
+           COALESCE(SUM(input_fresh),0) AS input_fresh,
+           COALESCE(SUM(cache_read),0) AS cache_read,
+           COALESCE(SUM(cache_write),0) AS cache_write,
+           COALESCE(SUM(output),0) AS output,
+           COALESCE(SUM(total_tokens),0) AS tokens,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny
+    FROM usage_event
+    WHERE day LIKE ?
+    GROUP BY hour, provider, cost_estimated
+    ORDER BY hour
+  `).all(like);
+}
+
+/** 区间版 24 小时消耗（跨天 LIKE 'YYYY-MM-DD' 列表 → 用范围比较） */
+export function hourSeriesRange(db, from, to) {
+  return db.prepare(`
+    SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+           provider,
+           cost_estimated,
+           COUNT(*) AS events,
+           COALESCE(SUM(input_fresh),0) AS input_fresh,
+           COALESCE(SUM(cache_read),0) AS cache_read,
+           COALESCE(SUM(cache_write),0) AS cache_write,
+           COALESCE(SUM(output),0) AS output,
+           COALESCE(SUM(total_tokens),0) AS tokens,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny
+    FROM usage_event
+    WHERE day BETWEEN ? AND ?
+    GROUP BY hour, provider, cost_estimated
+    ORDER BY hour
+  `).all(from, to);
+}
+
 export function sessionTotals(db, like, limit = 8) {
   return db.prepare(`
     SELECT session_id,

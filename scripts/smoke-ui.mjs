@@ -34,8 +34,10 @@ try {
   check('总览 KPI token 渲染', kTokens && kTokens !== '–', kTokens);
   const kCost = await page.textContent('#kCost');
   check('费用 KPI 渲染', kCost && kCost.includes('¥'), kCost);
-  const bars = await page.locator('#trendWrap rect[data-day]').count();
-  check('趋势图柱渲染', bars >= 20, `${bars} 个柱`);
+  const bars = await page.locator('#trendWrap rect[data-hour]').count();
+  check('24 小时图柱渲染', bars >= 24, `${bars} 个柱段`);
+  const hourLabels = await page.locator('#trendWrap text.ax').allTextContents();
+  check('24 小时图含 00 点刻度', hourLabels.includes('00') && hourLabels.includes('22'), hourLabels.filter((t) => /^\d\d$/.test(t)).join(','));
   const tools = await page.locator('#toolList .toolrow').count();
   check('分工具行渲染', tools >= 2, `${tools} 个工具`);
   const models = await page.locator('#modelRows tr').count();
@@ -95,8 +97,8 @@ try {
   await page.waitForTimeout(300);
   const trendSub = await page.textContent('#trendSub');
   check('费用趋势模式', trendSub.includes('费用'), trendSub);
-  const costBars = await page.locator('#trendWrap rect[data-day]:not(.emptybar)').count();
-  check('费用趋势柱渲染', costBars >= 5, `${costBars} 个柱段`);
+  const costBars = await page.locator('#trendWrap rect[data-hour]:not(.emptybar)').count();
+  check('费用模式柱渲染', costBars >= 5, `${costBars} 个柱段`);
   await page.screenshot({ path: path.join(SHOTS, 'smoke-cost-trend.png'), fullPage: false });
   await page.click('#trendMode .chip[data-m="token"]');
   await page.waitForTimeout(300);
@@ -185,7 +187,8 @@ try {
   await page.click('#rangeBar .chip[data-r="month"]');
   await page.waitForTimeout(1200);
 
-  await page.locator('#trendWrap rect[data-day]').first().click();
+  // 日钻取：趋势图已改为 24 小时粒度，改从月历热力图进当日详情
+  await page.locator('#calGrid .calCell').first().click();
   await page.waitForSelector('#drawerBody table', { timeout: 10000 });
   check('日钻取抽屉', (await page.textContent('#drawerBody')).includes('当日详情'));
   await page.keyboard.press('Escape');
@@ -249,7 +252,7 @@ try {
   check('暗黑背景生效', bodyBg === 'rgb(20, 23, 20)', bodyBg);
   const gridStroke = await page.evaluate(() => getComputedStyle(document.querySelector('#trendWrap line.gl')).stroke);
   check('图表网格跟随主题', gridStroke === 'rgb(38, 43, 36)', gridStroke);
-  const barFill = await page.evaluate(() => document.querySelector('#trendWrap rect[data-day]:not(.emptybar)').getAttribute('fill'));
+  const barFill = await page.evaluate(() => document.querySelector('#trendWrap rect[data-hour]:not(.emptybar)').getAttribute('fill'));
   check('图表柱色板更新', ['#7FA8CC', '#5E8F7C', '#E0B45C', '#7CC4A4'].includes(barFill), barFill);
   await page.screenshot({ path: path.join(SHOTS, 'smoke-overview-dark.png'), fullPage: true });
   await page.reload({ waitUntil: 'networkidle' });

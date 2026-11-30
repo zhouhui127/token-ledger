@@ -156,11 +156,12 @@
     border-radius: var(--radius); box-shadow: var(--shadow);
   }
   .card-h {
-    display: flex; align-items: baseline; gap: 10px;
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
     padding: 14px 18px 0;
   }
-  .card-h h2 { font-size: 14px; font-weight: 650; }
-  .card-h .sub { font-size: 12px; color: var(--faint); }
+  .card-h h2 { font-size: 14px; font-weight: 650; white-space: nowrap; flex: 0 0 auto; }
+  .card-h .sub { font-size: 12px; color: var(--faint); white-space: nowrap; flex: 0 0 auto; }
+  .card-h .hd-t { display: flex; align-items: baseline; gap: 10px; flex: 0 0 auto; }
   .card-b { padding: 12px 18px 16px; }
   .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
   .kpi { padding: 16px 18px; }
@@ -178,6 +179,7 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
   .trendcard { margin-top: 14px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .card-h .chips { margin-left: 0; }
   .chip {
     border: 1px solid var(--line); background: var(--card); border-radius: 999px;
     padding: 3px 11px; font-size: 12px; color: var(--muted);
@@ -387,7 +389,7 @@
 
     <div class="card trendcard">
       <div class="card-h">
-        <h2>每日消耗</h2><span class="sub" id="trendSub">按 token 类型堆叠 · 点柱看当日详情</span>
+        <div class="hd-t"><h2>24 小时消耗</h2><span class="sub" id="trendSub">按 token 类型堆叠</span></div>
         <div class="chips" id="trendMode">
           <button class="chip active" data-m="token">token</button>
           <button class="chip" data-m="cost">费用¥</button>
@@ -822,6 +824,7 @@ async function loadRange(range) {
     totals,
     days: p.days,
     series: p.series,
+    hourSeries: p.hourSeries,
     providers: p.providers,
     models: p.models,
     sessions: [],
@@ -834,7 +837,7 @@ async function loadRange(range) {
     dbPath: state.summary && state.summary.dbPath,
     generatedAt: p.generatedAt,
   };
-  $('rangeHint').textContent = `区间 ${p.from} ~ ${p.to}（${p.days.length} 天）· 点趋势图某天可看当日详情`;
+  $('rangeHint').textContent = `区间 ${p.from} ~ ${p.to}（${p.days.length} 天）· 24 小时图按各天同一时刻合计`;
   renderAll();
 }
 
@@ -924,22 +927,47 @@ function renderKpis(s) {
   $('kActiveSub').innerHTML = `${fmtInt(t.sessions)} 个会话 · ${fmtInt(t.models)} 个模型`;
 }
 
+/**
+ * 24 小时消耗（v1.10.0）：由"每日消耗"（按天堆叠）改为按小时柱状图。
+ * 数据源 = 服务端 hourSeries（24 条，已补齐 0–23 点）。
+ *  · token 模式 → 按 token 四分堆叠（与全局色板一致）
+ *  · 费用模式   → 精确 / 估算 两色堆叠
+ *  · "按工具筛选"作用在小时级数据上（每小时带 providers 细分）
+ */
 function renderTrend(s) {
   const P = palette();
   const costMode = state.trendMode === 'cost';
-  const KEYS = costMode ? ['exactCny', 'estimatedCny'] : ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const hours = s.hourSeries || [];
+  const KEY_TOK = ['input_fresh', 'cache_read', 'cache_write', 'output'];
+  const KEYS = costMode ? ['exactCny', 'estimatedCny'] : KEY_TOK;
   const COLORS = costMode
     ? { exactCny: P.output, estimatedCny: P.cache_write }
     : P;
   const LABEL = costMode ? { exactCny: '精确', estimatedCny: '估算' } : LABELS;
   const fmtVal = costMode ? fmtMoney : fmtTok;
-  const sumDay = (d) => KEYS.reduce((a, k) => a + Number(d[k] || 0), 0);
 
-  $('trendSub').textContent = costMode ? '按精确 / 估算费用堆叠（折 CNY）' : '按 token 类型堆叠';
+  // 每小时的取值（费用模式不受工具筛选影响，与原逻辑一致）
+  const val = (h, k) => {
+    if (costMode) return Number(h[k] || 0);
+    if (state.trendFilter) {
+      const p = (h.providers || {})[state.trendFilter];
+      return p ? Number(p[k] || 0) : 0;
+    }
+    return Number(h[k] || 0);
+  };
+  const sumHour = (h) => KEYS.reduce((a, k) => a + val(h, k), 0);
+
+  $('trendSub').textContent = costMode
+    ? '按精确 / 估算费用堆叠（折 CNY）'
+    : '按 token 类型堆叠 · 每根柱 = 该小时消耗';
   $('trendMode').querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.m === state.trendMode));
+
+  // "按工具筛选" chips：数据源为小时级 providers
   const chips = $('trendChips');
   chips.style.display = costMode ? 'none' : 'flex';
-  const providers = [...new Set((s.series || []).map((r) => r.provider))];
+  const providerSet = new Set();
+  for (const h of hours) for (const p of Object.keys(h.providers || {})) providerSet.add(p);
+  const providers = [...providerSet];
   chips.innerHTML = [`<button class="chip${state.trendFilter === '' ? ' active' : ''}" data-p="">全部</button>`]
     .concat(providers.map((p) =>
       `<button class="chip${state.trendFilter === p ? ' active' : ''}" data-p="${esc(p)}">${esc(plabel(p))}</button>`)).join('');
@@ -948,59 +976,51 @@ function renderTrend(s) {
     renderTrend(s);
   }));
 
-  const days = s.days || [];
-  const zero = () => Object.fromEntries(KEYS.map((k) => [k, 0]));
-  const byDay = new Map(days.map((d) => [d, zero()]));
-  const src = costMode ? (s.costSeries || []) : (s.series || []);
-  for (const r of src) {
-    if (!costMode && state.trendFilter && r.provider !== state.trendFilter) continue;
-    const d = byDay.get(r.day);
-    if (!d) continue;
-    for (const k of KEYS) d[k] += Number(r[k] || 0);
-  }
   const W = 1200, H = 240, padL = 56, padR = 8, padT = 12, padB = 26;
   const iw = W - padL - padR, ih = H - padT - padB;
-  const max = Math.max(costMode ? 0.01 : 1, ...[...byDay.values()].map(sumDay));
+  const max = Math.max(costMode ? 0.01 : 1, ...hours.map(sumHour));
   const niceMax = niceCeil(max);
-  const n = days.length || 1;
-  const bw = Math.min(34, iw / n * 0.62);
+  const n = 24;
+  const bw = Math.min(30, iw / n * 0.66);
+  const scopeHint = state.range === 'month'
+    ? '本月各天同一时刻合计'
+    : (state.range === 'today' ? '当天' : '近 7 日各天同一时刻合计');
   let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
   for (let g = 0; g <= 4; g++) {
     const y = padT + ih - ih * g / 4;
     svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="gl" stroke-width="1"/>`;
     svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" class="ax">${fmtVal(niceMax * g / 4)}</text>`;
   }
-  days.forEach((day, i) => {
-    const d = byDay.get(day);
+  hours.forEach((h, i) => {
     const cx = padL + iw * (i + 0.5) / n;
     let y = padT + ih;
     for (const k of [...KEYS].reverse()) {
-      const h = ih * d[k] / niceMax;
-      if (h > 0) {
-        svg += `<rect x="${cx - bw / 2}" y="${y - h}" width="${bw}" height="${h}" fill="${COLORS[k]}" data-day="${day}" rx="1.5"/>`;
-        y -= h;
+      const v = val(h, k);
+      const bh = ih * v / niceMax;
+      if (bh > 0) {
+        svg += `<rect x="${cx - bw / 2}" y="${y - bh}" width="${bw}" height="${bh}" fill="${COLORS[k]}" data-hour="${i}" rx="1.5"/>`;
+        y -= bh;
       }
     }
-    if (sumDay(d) === 0) {
-      svg += `<rect x="${cx - bw / 2}" y="${padT + ih - 2}" width="${bw}" height="2" class="emptybar" data-day="${day}"/>`;
+    if (sumHour(h) === 0) {
+      svg += `<rect x="${cx - bw / 2}" y="${padT + ih - 2}" width="${bw}" height="2" class="emptybar" data-hour="${i}"/>`;
     }
-    if (n <= 16 || i % 2 === 0 || i === n - 1) {
-      svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" class="ax">${day.slice(8)}</text>`;
+    if (i % 2 === 0) {
+      svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" class="ax">${String(i).padStart(2, '0')}</text>`;
     }
   });
   svg += '</svg>';
   $('trendWrap').innerHTML = svg;
-  $('trendWrap').querySelectorAll('rect[data-day]').forEach((r) => {
+  $('trendWrap').querySelectorAll('rect[data-hour]').forEach((r) => {
     r.addEventListener('mousemove', (ev) => {
-      const day = r.dataset.day;
-      const d = byDay.get(day);
+      const h = hours[Number(r.dataset.hour)];
       const rows = KEYS.map((k) =>
-        `<div><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${COLORS[k]};margin-right:6px"></span>${LABEL[k]}：<b>${fmtVal(d[k])}</b></div>`).join('');
-      showTip(ev, `<b>${day}</b>${rows}<div>合计：<b>${fmtVal(sumDay(d))}</b></div>`);
+        `<div><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${COLORS[k]};margin-right:6px"></span>${LABEL[k]}：<b>${fmtVal(val(h, k))}</b></div>`).join('');
+      const hh = String(h.hour).padStart(2, '0');
+      showTip(ev, `<b>${hh}:00 – ${hh}:59</b><div style="color:var(--faint);margin-bottom:4px">${scopeHint}</div>${rows}<div>合计：<b>${fmtVal(sumHour(h))}</b></div>`);
     });
     r.addEventListener('mouseleave', hideTip);
-    r.addEventListener('click', () => openDay(r.dataset.day));
-    r.style.cursor = 'pointer';
+    r.style.cursor = 'default';
   });
 }
 

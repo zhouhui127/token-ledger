@@ -18,6 +18,8 @@ import {
   eventsPage,
   exportRows,
   finishImportBatch,
+  hourSeries,
+  hourSeriesRange,
   hourTotals,
   insertEvents,
   listImportBatches,
@@ -223,6 +225,7 @@ function buildSummary(db, month) {
     days: daysOfMonth(active),
     series: providerDaySeries(db, like),
     hours: hourTotals(db, like),
+    hourSeries: foldHourSeries(hourSeries(db, like), settings),
     providers: providerDayTotals(db, like),
     models: modelTotals(db, like, 30),
     sessions: sessionTotals(db, like, 8),
@@ -259,6 +262,52 @@ function foldDayCost(rows, settings) {
     byDay.set(r.day, d);
   }
   return [...byDay.values()];
+}
+
+/**
+ * 24 小时消耗（v1.10.0）：DB 的 hour×provider×cost_estimated 行 → 按小时聚成 24 条。
+ * 每条带 token 四分 + 精确/估算费用两分，供前端堆叠柱状图切换 token/费用两种模式。
+ */
+function foldHourSeries(rows, settings) {
+  const fx = Number(settings.fxUsdToCny) || 7.1;
+  const byHour = new Map();
+  for (const r of rows) {
+    const h = Number(r.hour);
+    const d = byHour.get(h) || {
+      hour: h, events: 0, tokens: 0,
+      input_fresh: 0, cache_read: 0, cache_write: 0, output: 0,
+      exactCny: 0, estimatedCny: 0, providers: {},
+    };
+    d.events += Number(r.events || 0);
+    d.tokens += Number(r.tokens || 0);
+    for (const k of ['input_fresh', 'cache_read', 'cache_write', 'output']) {
+      d[k] += Number(r[k] || 0);
+    }
+    const cny = Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    if (Number(r.cost_estimated) === 0) d.exactCny += cny;
+    else d.estimatedCny += cny;
+    // 按工具细分（保留"按工具筛选"能力）
+    const p = (d.providers[r.provider] ||= {
+      events: 0, tokens: 0,
+      input_fresh: 0, cache_read: 0, cache_write: 0, output: 0,
+    });
+    p.events += Number(r.events || 0);
+    p.tokens += Number(r.tokens || 0);
+    for (const k of ['input_fresh', 'cache_read', 'cache_write', 'output']) {
+      p[k] += Number(r[k] || 0);
+    }
+    byHour.set(h, d);
+  }
+  // 补齐 0–23 点，缺失的小时补零值（前端直接按下标索引）
+  const out = [];
+  for (let h = 0; h < 24; h++) {
+    out.push(byHour.get(h) || {
+      hour: h, events: 0, tokens: 0,
+      input_fresh: 0, cache_read: 0, cache_write: 0, output: 0,
+      exactCny: 0, estimatedCny: 0, providers: {},
+    });
+  }
+  return out;
 }
 
 function sendJson(res, status, payload) {
@@ -781,6 +830,7 @@ function handle(req, res, db) {
       totals: rangeTotals(db, from, to),
       days,
       series: rangeSeries(db, from, to),
+      hourSeries: foldHourSeries(hourSeriesRange(db, from, to), settings),
       providers: rangeProviders(db, from, to),
       models: rangeModels(db, from, to, 20),
       unpriced: rangeUnpriced(db, from, to),
