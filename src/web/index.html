@@ -394,10 +394,6 @@
           <button class="chip active" data-m="token">token</button>
           <button class="chip" data-m="cost">费用¥</button>
         </div>
-        <div class="chips">
-          <button class="btn" id="repWeek">导出周报</button>
-          <button class="btn" id="repMonth">导出月报</button>
-        </div>
         <div class="chips" id="trendChips"></div>
       </div>
       <div class="card-b chartwrap" id="trendWrap"></div>
@@ -1881,8 +1877,6 @@ $('evExport').addEventListener('click', () => {
   window.open('/api/events.csv?' + q.toString(), '_blank');
 });
 
-$('repWeek').addEventListener('click', () => window.open('/api/report.md?days=7', '_blank'));
-$('repMonth').addEventListener('click', () => window.open('/api/report.md?month=' + encodeURIComponent(state.month), '_blank'));
 $('backupBtn').addEventListener('click', () => window.open('/api/backup', '_blank'));
 $('restoreFile').addEventListener('change', async (ev) => {
   const file = ev.target.files[0];

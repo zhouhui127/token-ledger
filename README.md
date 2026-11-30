@@ -122,7 +122,7 @@ npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
 - **模型对比**：多选模型、可排序对比表（命中率/thinking/等价单价¥每M/订阅覆盖）、
   命中率与单价横条对比、token 构成 100% 堆叠、每日多模型折线
 - 深/浅双主题（localStorage 持久化，默认跟随系统）
-- **周报/月报导出**：Markdown 一键下载（总览/费用三层/分工具/Top 模型/每日/异常待办）
+- **周报/月报导出**（API）：`/api/report.md?days|month` 生成 Markdown（总览/费用三层/分工具/Top 模型/每日/异常待办）；UI 入口已移除
 - **预算告警**：月预算（口径=精确+估算+订阅月费），超支红告警、pace 超 15% 黄告警
 - **本地备份/恢复**：zip（usage.db+设置+价格覆盖+游标，零依赖 store-zip）；恢复前自动留
   `*.pre-restore` 副本，恢复过程自动停/启守护
