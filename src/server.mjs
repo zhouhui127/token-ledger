@@ -64,7 +64,7 @@ function currentMonth() {
 
 let miniCache = null;
 
-const DEFAULT_WIDGET = { enabled: true, topmost: true, size: 'small' };
+const DEFAULT_WIDGET = { enabled: true, topmost: true, size: 'small', posX: null, posY: null, posSeq: 0 };
 const WIDGET_EXE = path.join(HERE, '..', 'desktop', 'token-ledger-widget.exe');
 
 function widgetRunning() {
@@ -796,7 +796,7 @@ function handle(req, res, db) {
     readBody(req)
       .then((body) => {
         const payload = JSON.parse(body || '{}');
-        const cur = loadPricing().settings.widget || DEFAULT_WIDGET;
+        const cur = { ...DEFAULT_WIDGET, ...(loadPricing().settings.widget || {}) };
         const next = { ...cur };
         if (payload.enabled != null) next.enabled = Boolean(payload.enabled);
         if (payload.topmost != null) next.topmost = Boolean(payload.topmost);
@@ -806,6 +806,22 @@ function handle(req, res, db) {
             return;
           }
           next.size = payload.size;
+        }
+        // 挂件位置（拖动后上报）：posX/posY 为 null 时恢复"贴右上角"
+        // 注意：拖动上报【不】动 posSeq —— 否则其它挂件实例会被一起拽走；
+        // posSeq 只在"复位位置"（posX/posY 置空）时 +1，作为全实例重新贴右上角的信号。
+        if ('posX' in payload || 'posY' in payload) {
+          const px = Number(payload.posX);
+          const py = Number(payload.posY);
+          const reset = payload.posX == null || payload.posY == null || !Number.isFinite(px) || !Number.isFinite(py);
+          if (reset) {
+            next.posX = null;
+            next.posY = null;
+            next.posSeq = (Number(cur.posSeq) || 0) + 1;   // 复位 → 全实例回右上角
+          } else {
+            next.posX = Math.round(px);
+            next.posY = Math.round(py);
+          }
         }
         saveSettings({ widget: next });
         // 生效：关 → 结束挂件进程；开 → 未运行则拉起（设置会由挂件轮询 mini.txt 自应用）
@@ -865,6 +881,9 @@ function handle(req, res, db) {
       'enabled=' + (widget.enabled ? 1 : 0),
       'topmost=' + (widget.topmost ? 1 : 0),
       'size=' + widget.size,
+      'posx=' + (widget.posX == null ? '' : widget.posX),
+      'posy=' + (widget.posY == null ? '' : widget.posY),
+      'posseq=' + (Number(widget.posSeq) || 0),
       'hours=' + payload.hours.map((h) => h.hour + ':' + h.tokens).join(','),
       'tools=' + payload.providers.map((x) => x.provider + ':' + x.tokens).join(','),
     ];

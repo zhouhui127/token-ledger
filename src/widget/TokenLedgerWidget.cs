@@ -1,11 +1,19 @@
-// Token Ledger 桌面挂件（原生 WinForms：真圆角 + 角外透明 + 鼠标穿透 + 贴右上角 + 不抢焦点）
+// Token Ledger 桌面挂件（原生 WinForms：真圆角 + 角外透明 + 鼠标穿透 + 可拖动 + 不抢焦点）
 // 编译：scripts/build-widget.ps1（Windows 自带 csc，.NET Framework 4.x，C# 5 语法）
 // 数据：http://127.0.0.1:7789/api/mini.txt（key=value 纯文本，免 JSON 依赖）
-//   设置行 enabled / topmost / size 由服务端下发，挂件每 30s 自应用（改设置无需重启）
+//   设置行 enabled / topmost / size / posx / posy 由服务端下发，挂件每 30s 自应用（改设置无需重启）
 //
 // 透明实现：窗口形状交给 Win32 原生圆角区域 CreateRoundRectRgn（角外由 OS 裁掉 → 透明、无光晕）。
 // 注：本机 CreateDIBSection 恒返回 0（逐像素 alpha 不可用），故卡片本体为实心而非半透明。
 // GDI+ 圆弧角度以 3 点钟为 0°、顺时针递增：左上 180°、右上 270°、右下 0°、左下 90°（各扫 90°）
+//
+// 拖动实现（v1.9.0）：
+//   卡片默认带 WS_EX_TRANSPARENT（鼠标穿透 → 收不到鼠标事件，无法直接拖）。
+//   故卡片顶部画一条"抓手"（三个小点）；光标移入把手 → 运行时摘掉 WS_EX_TRANSPARENT（窗口变为可命中）
+//   → 按下即可拖动整卡；拖完/移开 → 挂回 WS_EX_TRANSPARENT 恢复穿透。
+//   实测（探针）：动态摘挂 WS_EX_TRANSPARENT 立即生效；透明父窗口的子窗口收不到鼠标（故用抓手而非子控件）。
+//   位置回写服务端（POST /api/widget {posX,posY}）→ settings.widget 持久化 → 重启恢复；
+//   服务端清空位置（dashboard 复位按钮）→ 挂件回到右上角默认位。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -14,6 +22,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 internal static class Program
@@ -43,14 +52,25 @@ internal sealed class WidgetForm : Form
     const int WS_EX_TOOLWINDOW = 0x00000080;    // 不占任务栏/Alt-Tab
     const int WS_EX_NOACTIVATE = 0x08000000;     // 不抢焦点
     const int SWP_NOACTIVATE = 0x0010;
+    const int SWP_NOSIZE = 0x0001;
+    const int SWP_NOZORDER = 0x0004;
+    const int SWP_NOMOVE = 0x0002;
+    const int SWP_FRAMECHANGED = 0x0020;
     const uint SPI_GETWORKAREA = 0x0030;
+    const int SM_XVIRTUALSCREEN = 76;
+    const int SM_YVIRTUALSCREEN = 77;
+    const int SM_CXVIRTUALSCREEN = 78;
+    const int SM_CYVIRTUALSCREEN = 79;
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
 
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int n);
     [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int w, int h);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
@@ -60,6 +80,19 @@ internal sealed class WidgetForm : Form
 
     readonly bool interactive;
     readonly float scale;
+    readonly Timer hoverTimer = new Timer();     // 60ms 轮询光标，判断是否悬停在把手上
+    readonly Timer dataTimer = new Timer();     // 30s 拉数据 + 应用服务端设置
+
+    bool inputLive;       // 卡片当前是否接受鼠标（穿透模式下仅悬停把手时为 true）
+    bool overGrip;        // 光标在抓手上（画高亮）
+    bool dragging;        // 正在拖动
+    bool dragMoved;       // 本次按下确实移动过（区分单击开看板）
+    bool dataOk;          // 最近一次拉数据成功
+    Point dragCursor0;    // 按下时的屏幕坐标
+    Point dragOrigin0;    // 按下时窗口左上角屏幕坐标
+    int curPosX, curPosY; // 当前窗口左上角（屏幕物理像素）
+    int lastPosSeq = -1;  // 已应用的服务端位置序号（变了才重新定位）
+
     readonly Color ink = Color.FromArgb(240, 233, 231, 223);
     readonly Color muted = Color.FromArgb(235, 160, 167, 155);
     readonly Color faint = Color.FromArgb(215, 113, 120, 110);
@@ -75,7 +108,6 @@ internal sealed class WidgetForm : Form
     string mode = "small";
     bool wantTopmost = true;
 
-
     public WidgetForm(bool interactive)
     {
         this.interactive = interactive;
@@ -90,26 +122,29 @@ internal sealed class WidgetForm : Form
         BackColor = Color.FromArgb(26, 30, 26);
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
-        Timer timer = new Timer();
-        timer.Interval = 30000;
-        timer.Tick += delegate { RefreshData(); ApplySettings(); Invalidate(); };
-        timer.Start();
+        dataTimer.Interval = 30000;
+        dataTimer.Tick += delegate { RefreshData(); ApplySettings(); ApplyServerPosition(); Invalidate(); };
+        dataTimer.Start();
+
+        hoverTimer.Interval = 60;
+        hoverTimer.Tick += delegate { HoverTick(); };
+        hoverTimer.Start();
+
         Shown += delegate
         {
             ApplyStyles();
             ApplyRegion();
-            DockTopRight();
             RefreshData();
             ApplySettings();
+            ApplyServerPosition();
             Invalidate();
         };
         FormClosed += delegate
         {
-            timer.Stop();
-            };
+            dataTimer.Stop();
+            hoverTimer.Stop();
+        };
     }
-
-
 
     Size SizeFor(string m)
     {
@@ -124,6 +159,7 @@ internal sealed class WidgetForm : Form
         style |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         if (!interactive) style |= WS_EX_TRANSPARENT;
         SetWindowLong(Handle, GWL_EXSTYLE, style);
+        inputLive = interactive;
     }
 
     /// 窗口形状用 Win32 原生圆角区域（设备像素）：角外由 OS 裁掉 → 真正透明且无色键光晕
@@ -137,14 +173,148 @@ internal sealed class WidgetForm : Form
         if (SetWindowRgn(Handle, hrgn, true) == 0) DeleteObject(hrgn);   // 成功后区域归系统所有
     }
 
+    // ── 穿透 / 可交互切换 ──────────────────────────────────────────
+    // WS_EX_TRANSPARENT 让窗口整体收不到鼠标事件；动态摘掉它即可"局部可拖"，移开再挂回。
+    void SetInputLive(bool live)
+    {
+        if (interactive) { inputLive = true; return; }   // 可点版始终可交互
+        int style = GetWindowLong(Handle, GWL_EXSTYLE);
+        bool transparent = (style & WS_EX_TRANSPARENT) != 0;
+        if (live == !transparent) { inputLive = live; return; }
+        if (live) style &= ~WS_EX_TRANSPARENT; else style |= WS_EX_TRANSPARENT;
+        SetWindowLong(Handle, GWL_EXSTYLE, style);
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        inputLive = live;
+    }
+
+    /// 抓手命中区（客户区坐标，设备像素）：卡片顶部中央三个小点
+    RectangleF GripRect()
+    {
+        float s = scale;
+        float w = 30 * s, h = 13 * s;
+        return new RectangleF((ClientSize.Width - w) / 2f, 4 * s, w, h);
+    }
+
+    void HoverTick()
+    {
+        if (dragging) return;
+        POINT p;
+        if (!GetCursorPos(out p)) return;
+        // 不用 ScreenToClient：本进程是 system-DPI-aware，GetCursorPos 与 ScreenToClient
+        // 的坐标空间不一致（实测客户区坐标完全错位）→ 直接用窗口矩形（物理像素）自己换算
+        RECT wr;
+        if (!GetWindowRect(Handle, out wr)) return;
+        int cx = p.X - wr.Left, cy = p.Y - wr.Top;
+        bool over = GripRect().Contains(cx, cy);
+        if (over != overGrip)
+        {
+            overGrip = over;
+            Invalidate();
+        }
+        SetInputLive(over);
+    }
+
+    // ── 位置 ──────────────────────────────────────────────────────
     void DockTopRight()
     {
         RECT wa = new RECT();
         SystemParametersInfo(SPI_GETWORKAREA, 0, ref wa, 0);
         int x = wa.Right - ClientSize.Width - (int)(10 * scale);
         int y = wa.Top + (int)(10 * scale);
-        SetWindowPos(Handle, new IntPtr(-1), x, y, ClientSize.Width, ClientSize.Height, SWP_NOACTIVATE);
+        MoveCardTo(x, y);
     }
+
+    /// 移动卡片到指定屏幕坐标（物理像素），并记录当前位置
+    void MoveCardTo(int x, int y)
+    {
+        x = ClampX(x);
+        y = ClampY(y);
+        SetWindowPos(Handle, new IntPtr(-1), x, y, ClientSize.Width, ClientSize.Height, SWP_NOACTIVATE);
+        curPosX = x; curPosY = y;
+    }
+
+    int ClampX(int x)
+    {
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        if (x < vx) x = vx;
+        if (x + ClientSize.Width > vx + vw) x = vx + vw - ClientSize.Width;
+        return x;
+    }
+
+    int ClampY(int y)
+    {
+        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (y < vy) y = vy;
+        if (y + ClientSize.Height > vy + vh) y = vy + vh - ClientSize.Height;
+        return y;
+    }
+
+    /// 应用服务端下发的位置（靠 posSeq 判定：序号变了才重新定位，避免拖动后被旧值拉回）
+    /// 规则：posSeq 只在"复位位置"时 +1。
+    ///   · 首次（启动）→ 恢复服务端记录的位置（无记录则贴右上角）
+    ///   · posSeq 变化 → 说明被复位 → 贴右上角
+    ///   · 其余情况     → 不动（各挂件实例互不干扰，拖到哪就待在哪）
+    void ApplyServerPosition()
+    {
+        if (!dataOk)
+        {
+            // 服务不可用：至少落到右上角，别停在 (0,0)
+            if (lastPosSeq < 0) { lastPosSeq = 0; DockTopRight(); }
+            return;
+        }
+        int seq;
+        if (!int.TryParse(Get("posseq"), out seq)) seq = 0;
+        bool first = lastPosSeq < 0;               // 启动后的第一次定位
+        bool reset = !first && seq != lastPosSeq;  // 服务端下发了复位信号
+        if (!first && !reset) return;
+        lastPosSeq = seq;
+        string sx = Get("posx"), sy = Get("posy");
+        int x, y;
+        if (!reset && sx.Length > 0 && sy.Length > 0 && int.TryParse(sx, out x) && int.TryParse(sy, out y))
+            MoveCardTo(x, y);
+        else
+            DockTopRight();
+    }
+
+    /// 把新位置上报服务端（持久化到 settings.widget.posX/posY）
+    void PostPosition(int x, int y)
+    {
+        try
+        {
+            string body = "{\"posX\":" + x + ",\"posY\":" + y + "}";
+            byte[] data = Encoding.UTF8.GetBytes(body);
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:7789/api/widget");
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.ContentLength = data.Length;
+            req.Timeout = 4000;
+            using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+            using (WebResponse resp = req.GetResponse()) { }
+        }
+        catch (Exception ex)
+        {
+            Log("post-fail " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// 诊断日志（仅异常路径写入），落在 %TEMP%\tl-widget.log
+    static void Log(string msg)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "tl-widget.log"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
+        }
+        catch { }
+    }
+
+    /// 挂件位置换算说明（踩坑记录，勿删）：
+    /// 本进程是 system-DPI-aware（SetProcessDPIAware），GetCursorPos / GetWindowRect 都是物理像素，
+    /// 但 ScreenToClient 返回的却是另一套坐标空间（实测客户区坐标完全错位）。
+    /// 故命中判定一律用「光标物理坐标 - 窗口物理矩形」自行换算，不用 ScreenToClient / e.Location。
 
     /// 服务端下发的开关/置顶/尺寸，自应用（无需重启）
     void ApplySettings()
@@ -159,14 +329,16 @@ internal sealed class WidgetForm : Form
             mode = sz;
             ClientSize = SizeFor(mode);
             ApplyRegion();
-            DockTopRight();
+            // 尺寸变了：保持当前左上角（用户拖过的位置不丢），必要时拉回屏幕内
+            RECT cur; GetWindowRect(Handle, out cur);
+            MoveCardTo(cur.Left, cur.Top);
         }
     }
-
 
     void RefreshData()
     {
         data.Clear();
+        dataOk = false;
         try
         {
             string txt;
@@ -184,6 +356,7 @@ internal sealed class WidgetForm : Form
                 if (i > 0) data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
             }
             status = "";
+            dataOk = true;
         }
         catch (Exception)
         {
@@ -242,7 +415,6 @@ internal sealed class WidgetForm : Form
         return new Font("Segoe UI", 6f, style);
     }
 
-    /// 内容绘制（画在托管 ARGB 位图上；圆角卡片半透明 → 直通 alpha）
     void DrawContent(Graphics g, int w, int h)
     {
         float s = scale;
@@ -255,7 +427,7 @@ internal sealed class WidgetForm : Form
         double tot = 0; foreach (double v in vals) tot += v;
         if (tot <= 0) tot = 1;
 
-        // 卡片底（半透明深色 + 圆角 + 细描边）
+        // 卡片底（实心深色 + 圆角 + 细描边）
         RectangleF card = new RectangleF(1, 1, w - 2, h - 2);
         using (GraphicsPath p = RoundedPath(card, 16 * s))
         using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 26, 30, 26)))
@@ -273,6 +445,16 @@ internal sealed class WidgetForm : Form
         {
             SizeF sz = g.MeasureString(dateTxt, fDate);
             g.DrawString(dateTxt, fDate, b, w - pad - sz.Width, mode == "small" ? 10 * s : 13 * s);
+        }
+
+        // 抓手：三个小点（悬停变亮）—— 提示"这里可以拖动"
+        if (!interactive)
+        {
+            RectangleF grip = GripRect();
+            float dy = grip.Top + grip.Height / 2f;
+            using (SolidBrush b = new SolidBrush(overGrip ? ink : faint))
+                for (int i = -1; i <= 1; i++)
+                    g.FillEllipse(b, grip.X + grip.Width / 2f + i * 7 * s - 1.6f * s, dy - 1.6f * s, 3.2f * s, 3.2f * s);
         }
 
         if (status.Length > 0)
@@ -469,8 +651,6 @@ internal sealed class WidgetForm : Form
         }
     }
 
-    /// 绘制 → 预乘 alpha → 写 DIB → UpdateLayeredWindow
-
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
@@ -478,15 +658,6 @@ internal sealed class WidgetForm : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         g.Clear(Color.FromArgb(26, 30, 26));
         DrawContent(g, ClientSize.Width, ClientSize.Height);
-        try
-        {
-            using (Bitmap shot = new Bitmap(ClientSize.Width, ClientSize.Height))
-            {
-                DrawToBitmap(shot, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
-                shot.Save(Path.Combine(Path.GetTempPath(), "tl-widget-paint.png"), System.Drawing.Imaging.ImageFormat.Png);
-            }
-        }
-        catch { }
     }
 
     /// 圆角矩形路径：GDI+ 角度以 3 点钟方向为 0°、顺时针递增（y 向下）。
@@ -503,9 +674,57 @@ internal sealed class WidgetForm : Form
         return p;
     }
 
+    // ── 鼠标交互 ─────────────────────────────────────────────────
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        // 穿透版只有把手上才可拖；可点版整卡可拖
+        if (!interactive)
+        {
+            POINT hp;
+            GetCursorPos(out hp);
+            RECT wr;
+            GetWindowRect(Handle, out wr);
+            if (!GripRect().Contains(hp.X - wr.Left, hp.Y - wr.Top)) return;
+        }
+        dragging = true;
+        dragMoved = false;
+        POINT p;
+        GetCursorPos(out p);
+        dragCursor0 = new Point(p.X, p.Y);
+        dragOrigin0 = new Point(curPosX, curPosY);
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!dragging) return;
+        POINT p;
+        if (!GetCursorPos(out p)) return;
+        int dx = p.X - dragCursor0.X, dy = p.Y - dragCursor0.Y;
+        if (!dragMoved && (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)) dragMoved = true;
+        if (!dragMoved) return;
+        MoveCardTo(dragOrigin0.X + dx, dragOrigin0.Y + dy);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (!dragging) return;
+        dragging = false;
+        Capture = false;
+        if (dragMoved) PostPosition(curPosX, curPosY);     // 位置持久化
+        dragMoved = false;                                  // 复位放最后：WinForms 里 Click 先于 MouseUp 触发
+        SetInputLive(overGrip);
+    }
+
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
+        // 注意：WinForms 中 MouseClick 先于 MouseUp 触发 → 这里不能清 dragMoved（否则 MouseUp 判定不出"拖过"）
+        if (dragMoved) return;                              // 拖过就不当点击
         if (interactive)
             ShellExecute(Handle, "open", "http://127.0.0.1:7789/", "", "", 1);
     }

@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.9.0 — 2026-11-30（桌面挂件可拖动 + 位置持久化）
+
+- 需求：桌面小窗不要固定在右上角，可自由拖动摆放
+- **拖动实现**（`src/widget/TokenLedgerWidget.cs`）：
+  - 整卡默认带 `WS_EX_TRANSPARENT`（鼠标穿透）→ 收不到鼠标事件，无法直接拖；
+    故卡片顶部画「⠿」**把手区**，光标移入把手时**运行时摘掉** `WS_EX_TRANSPARENT` 让卡片接收鼠标，
+    按下即可拖动整卡，移开/拖完**挂回**恢复穿透 → 平时照常不挡桌面
+  - 探针实测三条关键事实：① 现状确实穿透 ② 动态摘挂 `WS_EX_TRANSPARENT` 立即生效
+    ③ **透明父窗口的子窗口收不到鼠标** → 抓手区方案优于子控件方案
+- **位置持久化**：拖完 `POST /api/widget {posX,posY}` → `settings.widget.posX/posY`；
+  重启挂件自动恢复原位；`mini.txt` 新增 `posx/posy/posseq` 三行下发
+- **多开实例互不干扰**：拖动上报**不**动 `posSeq`（否则其它实例会被一起拽走）；
+  `posSeq` 只在"复位位置"（posX/posY 置空）时 +1，作为全实例回右上角的信号
+- **看板**：「设置 → 挂件位置」显示自定义坐标 + 「复位到右上角」按钮
+- **踩坑**：WinForms 中 `MouseClick` **先于** `MouseUp` 触发 —— "拖过就不当点击"的标志若在
+  `MouseClick` 里清，`MouseUp` 就判定不出拖动 → 位置永远不上报（表现为"能拖但不记位置"）
+- **踩坑**：挂件进程是 system-DPI-aware（`SetProcessDPIAware`），`GetCursorPos`/`GetWindowRect`
+  是物理像素，但 **`ScreenToClient` 返回另一套坐标空间**（实测客户区坐标完全错位，如 -1258,991）
+  → 命中判定一律用「光标物理坐标 − 窗口物理矩形」自行换算，不用 `ScreenToClient`/`e.Location`
+- **踩坑**：`settings` 是浅合并，文件里的 `widget` 会整体覆盖默认对象 →
+  `loadPricing` 里单独补齐 `settings.widget` 合并，老用户才不会丢 `posX/posY/posSeq`
+- 冒烟 71/71（新增 3 项：位置上报落库 / mini.txt 下发位置 / 位置可复位）；验收 11/11
+
 ## v1.8.3 — 2026-11-25（修圆角形状：GDI+ 圆弧角度错位）
 
 - 根因：**GDI+ 圆弧起始角错了一格**（左上应 180° 起扫 90°，我写成 90°）→ 路径自交，

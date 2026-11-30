@@ -3,7 +3,7 @@
 本地优先的 Windows 桌面统计工具：采集本机 AI Agent 工具的每日 token 消耗，按版本化价格表做费用估算，
 区分**精确 / 估算 / 订阅固定成本**三层账。数据 100% 留在本机（SQLite + JSON），无任何云端上传。
 
-版本：v1.5.1（2026-11-27 每日维度 + 原生桌面挂件）
+版本：v1.9.0（2026-11-30 桌面挂件可拖动 + 位置持久化）
 
 ## 覆盖范围
 
@@ -45,6 +45,24 @@ npm run launch       # 命令行等价入口（--check 只确保服务不开窗�
   实现：`src/widget/TokenLedgerWidget.cs`（C# WinForms，Windows 自带 csc 编译，零第三方依赖），
   数据取 `/api/mini.txt`（key=value 纯文本，免 JSON 依赖）。
 - 优雅重启：`POST /api/restart`（服务更新后无需杀进程）
+
+## 挂件可拖动（v1.9.0）
+
+挂件不再固定在右上角：**拖动卡片顶部中央的「⠿」把手**即可自由摆放。
+
+- **平时仍穿透**：整卡默认 `WS_EX_TRANSPARENT`，鼠标照常穿透到下面的窗口，不挡工作；
+  仅当光标移到把手上时，运行时临时摘掉该标记让卡片接收鼠标，**移开即恢复穿透**。
+  （实测：动态摘挂 `WS_EX_TRANSPARENT` 立即生效；透明父窗口的子控件收不到鼠标，故用把手区而非子控件。）
+- **位置持久化**：拖完立即上报 `POST /api/widget {posX,posY}` → 落在 `settings.widget`，
+  重启挂件自动恢复原位；多开实例互不干扰（各拖各的）。
+- **一键复位**：看板「设置 → 挂件位置 → 复位到右上角」，服务端 `posSeq` +1，
+  所有实例下一次轮询统一回到右上角。
+- 实现要点：WinForms 中 `MouseClick` **先于** `MouseUp` 触发，故"拖过就不当点击"的标志
+  不能在 `MouseClick` 里清（否则 `MouseUp` 判定不出拖动，位置不会上报）。
+
+```bash
+npm run dist        # 重新打包（zip 内含 desktop/token-ledger-widget.exe）
+```
 
 ## 截图
 

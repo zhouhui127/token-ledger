@@ -224,6 +224,22 @@ try {
   const w1 = await (await fetch(BASE + '/api/widget')).json();
   check('设置保存生效', w1.widget && w1.widget.size === (w0.widget.size || 'small'), JSON.stringify(w1.widget));
 
+  // 1k-2. 挂件位置：上报 → 落库 → 复位（posSeq +1 → 挂件回右上角）
+  const posPost = await fetch(BASE + '/api/widget', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ posX: 321, posY: 234 }),
+  }).then((r) => r.json());
+  check('挂件位置上报落库', posPost.widget && posPost.widget.posX === 321 && posPost.widget.posY === 234, JSON.stringify(posPost.widget));
+  const miniTxt = await fetch(BASE + '/api/mini.txt').then((r) => r.text());
+  check('mini.txt 下发位置', /posx=321/.test(miniTxt) && /posy=234/.test(miniTxt), miniTxt.split('\n').filter((l) => l.startsWith('pos')).join('|'));
+  const seqBefore = posPost.widget.posSeq;
+  const posReset = await fetch(BASE + '/api/widget', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ posX: null, posY: null }),
+  }).then((r) => r.json());
+  check('挂件位置可复位', posReset.widget && posReset.widget.posX === null && posReset.widget.posY === null
+    && Number(posReset.widget.posSeq) === Number(seqBefore) + 1, JSON.stringify(posReset.widget));
+
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
   await page.waitForTimeout(400);

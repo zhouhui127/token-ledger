@@ -17,8 +17,9 @@ export const DEFAULT_SETTINGS = {
   creditToCny: null, // WorkBuddy credit 单位待确认；设置后按此系数折 CNY
   // 订阅固定成本（订阅制模型无按量单价，月费单独列示，不混入 token 估算）
   subscriptions: [], // { id, name, monthlyCny, from: 'YYYY-MM', to: 'YYYY-MM'|null, note }
-  // 桌面挂件：开关 / 置顶模式 / 尺寸
-  widget: { enabled: true, topmost: true, size: 'small' }, // size: 'small' | 'large'
+  // 桌面挂件：开关 / 置顶模式 / 尺寸 / 自定义位置（posX/posY 为 null 时贴右上角）
+  // posSeq：位置变更序号（每次位置变化 +1）→ 挂件据此判断"要不要重新定位"，避免拖动后被旧值拉回
+  widget: { enabled: true, topmost: true, size: 'small', posX: null, posY: null, posSeq: 0 },
 };
 
 let cached = null;
@@ -53,7 +54,10 @@ export function loadPricing(force = false) {
   const byId = new Map();
   for (const e of defaults.entries || []) byId.set(e.id, e);
   for (const e of userEntries) byId.set(e.id, e); // 同 id 用户覆盖内置
-  const settings = { ...DEFAULT_SETTINGS, ...readJson(SETTINGS_PATH, {}) };
+  const raw = readJson(SETTINGS_PATH, {});
+  const settings = { ...DEFAULT_SETTINGS, ...raw };
+  // widget 是嵌套对象：顶层浅合并会把默认的 posX/posY 冲掉，这里单独补齐
+  settings.widget = { ...DEFAULT_SETTINGS.widget, ...(raw.widget || {}) };
   cached = {
     defaults: defaults.entries || [],
     user: userEntries,

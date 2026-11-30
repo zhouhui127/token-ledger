@@ -695,6 +695,11 @@
       <div class="chips" id="setWidgetSize" style="margin-bottom:6px">
         <button class="chip" data-v="small">小窗 280×132</button><button class="chip" data-v="medium">中窗 280×300</button><button class="chip" data-v="large">大窗 280×460</button>
       </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">挂件位置</div>
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px">
+        <button class="btn" id="widgetResetPos">复位到右上角</button>
+        <span class="hint" id="widgetPosInfo"></span>
+      </div>
       <div class="hint" id="widgetState"></div>
       <div style="display:flex;gap:10px;margin-top:16px">
         <button class="btn primary" id="settingsSave">保存设置</button>
@@ -1722,9 +1727,16 @@ $('drawerClose').addEventListener('click', closeDrawer);
 $('drawerBack').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
-const widgetState = { enabled: true, topmost: true, size: 'small' };
+const widgetState = { enabled: true, topmost: true, size: 'small', posX: null, posY: null };
 function markChips(group, value) {
   $(group).querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.v === String(value)));
+}
+function renderWidgetPos(w) {
+  const el = $('widgetPosInfo');
+  if (!el) return;
+  el.textContent = (w && w.posX != null && w.posY != null)
+    ? `自定义位置 ${w.posX}, ${w.posY}`
+    : '默认贴右上角（拖动挂件顶部把手可自由摆放）';
 }
 $('gearBtn').addEventListener('click', async () => {
   try {
@@ -1733,6 +1745,7 @@ $('gearBtn').addEventListener('click', async () => {
     markChips('setWidgetOn', widgetState.enabled ? '1' : '0');
     markChips('setWidgetTop', widgetState.topmost ? '1' : '0');
     markChips('setWidgetSize', widgetState.size);
+    renderWidgetPos(widgetState);
     $('widgetState').textContent = d.running ? '挂件运行中（设置 30 秒内自动生效）' : '挂件未运行，开启后自动拉起';
     $('settingsWrap').classList.remove('hidden');
   } catch (err) {
@@ -1764,6 +1777,20 @@ $('settingsSave').addEventListener('click', async () => {
 });
 $('settingsClose').addEventListener('click', () => $('settingsWrap').classList.add('hidden'));
 $('settingsCancel').addEventListener('click', () => $('settingsWrap').classList.add('hidden'));
+$('widgetResetPos').addEventListener('click', async () => {
+  try {
+    const d = await api('/api/widget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ posX: null, posY: null }),
+    });
+    Object.assign(widgetState, d.widget || {});
+    renderWidgetPos(widgetState);
+    toast('挂件将回到右上角（30 秒内生效）');
+  } catch (err) {
+    toast('复位失败：' + err.message);
+  }
+});
 
 $('themeBtn').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
