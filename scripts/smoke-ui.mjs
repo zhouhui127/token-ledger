@@ -34,6 +34,13 @@ try {
   check('总览 KPI token 渲染', kTokens && kTokens !== '–', kTokens);
   const kCost = await page.textContent('#kCost');
   check('费用 KPI 渲染', kCost && kCost.includes('¥'), kCost);
+  // 环比行（v1.12.0）：token / 费用 / 命中率应显示 vs 上月（同期）对比
+  const momTok = await page.textContent('#kTokensMom');
+  const momCost = await page.textContent('#kCostMom');
+  const momHit = await page.textContent('#kHitMom');
+  check('环比行渲染', momTok.includes('vs') && momCost.includes('vs') && momHit.includes('vs'),
+    `tok=${momTok} cost=${momCost} hit=${momHit}`);
+  check('环比行含百分比', /↑|↓|→/.test(momTok) && /\d/.test(momCost), momCost);
   const bars = await page.locator('#trendWrap rect[data-hour]').count();
   check('24 小时图柱渲染', bars >= 24, `${bars} 个柱段`);
   const hourLabels = await page.locator('#trendWrap text.ax').allTextContents();

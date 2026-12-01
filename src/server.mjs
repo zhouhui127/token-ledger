@@ -199,6 +199,35 @@ function buildSummary(db, month) {
     (s) => String(s.from) <= active && (!s.to || String(s.to) >= active),
   );
   const subsMonthly = subsActive.reduce((a, s) => a + Number(s.monthlyCny), 0);
+
+  // 环比（v1.12.0）：本月在进行中 → 上月同期（同天数）；历史月 → 上月整月。
+  // 跨月时"本月"只有 1 天，直接和上月整月比不公平 → 按同样天数取上月区间。
+  const isCurrent = active === currentMonth();
+  const [by, bm] = active.split('-').map(Number);
+  const activeDim = new Date(by, bm, 0).getDate();
+  const elapsed = isCurrent ? Math.min(new Date().getDate(), activeDim) : activeDim;
+  const prevM = prevMonth(active);
+  const [py, pm] = prevM.split('-').map(Number);
+  const prevDim = new Date(py, pm, 0).getDate();
+  const momTo = String(Math.min(elapsed, prevDim)).padStart(2, '0');
+  const momFrom = `${prevM}-01`;
+  const momLast = `${prevM}-${momTo}`;
+  const momTotals = rangeTotals(db, momFrom, momLast);
+  const momPrompt = Number(momTotals.input_fresh) + Number(momTotals.cache_read);
+  momTotals.cache_hit = momPrompt > 0 ? Number(momTotals.cache_read) / momPrompt : 0;
+  const momCost = foldCost(rangeCostSplit(db, momFrom, momLast), settings);
+  const momSubsMonthly = (settings.subscriptions || [])
+    .filter((s) => String(s.from) <= prevM && (!s.to || String(s.to) >= prevM))
+    .reduce((a, s) => a + Number(s.monthlyCny), 0);
+  const mom = {
+    label: isCurrent ? '上月同期' : '上月',
+    from: momFrom,
+    to: momLast,
+    days: Number(momTotals.active_days) || 0,
+    totals: momTotals,
+    cost: momCost,
+    subscriptionMonthlyCny: momSubsMonthly,
+  };
   let budget = null;
   const budgetCny = Number(settings.budgetCny) > 0 ? Number(settings.budgetCny) : null;
   if (budgetCny) {
@@ -222,6 +251,7 @@ function buildSummary(db, month) {
     overall: overallTotals(db),
     totals,
     prev: monthTotals(db, `${prevMonth(active)}%`),
+    mom,
     days: daysOfMonth(active),
     series: providerDaySeries(db, like),
     hours: hourTotals(db, like),
