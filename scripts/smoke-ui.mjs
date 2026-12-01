@@ -73,7 +73,16 @@ try {
   const toolNames = await page.locator('#toolList .tname').allTextContents();
   check('OpenClaw 状态卡有数据', toolNames.some((t) => t.includes('OpenClaw')), toolNames.join(','));
   check('DeepSeek Harness 状态卡', toolNames.some((t) => t.includes('DeepSeek Harness')), toolNames.join(','));
-  check('暂不做/排除工具显示状态', toolNames.some((t) => t.includes('Trae')) && toolNames.some((t) => t.includes('豆包')) && toolNames.some((t) => t.includes('智谱清言')));
+  // 排除类工具（豆包/智谱）恒显示；Trae 走代理导入通道，仅在所选月有数据时才有数据行
+  // → 按当月是否有 Trae 数据分别断言（Trae 数据在 2026-11，当前月可能没有）
+  const traeEv = await (await fetch(BASE + '/api/events?provider=trae&limit=1')).json();
+  const traeMonth = traeEv.rows && traeEv.rows[0] ? traeEv.rows[0].day.slice(0, 7) : null;
+  const stateMonth = await page.evaluate(() => document.getElementById('monthSel')?.value || '');
+  const expectTrae = !traeMonth || stateMonth === traeMonth;
+  check('暂不做/排除工具显示状态',
+    (expectTrae ? toolNames.some((t) => t.includes('Trae')) : true)
+    && toolNames.some((t) => t.includes('豆包')) && toolNames.some((t) => t.includes('智谱清言')),
+    `traeMonth=${traeMonth} cur=${stateMonth} names=${toolNames.join(',')}`);
   // OpenClaw 历史数据在归档月份：切到有数据的月份再断言 token 数
   const ocEv = await (await fetch(BASE + '/api/events?provider=openclaw&limit=1')).json();
   const ocMonth = ocEv.rows && ocEv.rows[0] ? ocEv.rows[0].day.slice(0, 7) : null;
@@ -243,6 +252,17 @@ try {
   check('挂件位置可复位', posReset.widget && posReset.widget.posX === null && posReset.widget.posY === null
     && Number(posReset.widget.posSeq) === Number(seqBefore) + 1, JSON.stringify(posReset.widget));
 
+  // 1k-3. 价格覆盖：deepseek-flash / deepseek-v4-flash 已按 v4.1 同价补录，且未计价清单排除范围外工具
+  const priceApi = await (await fetch(BASE + '/api/prices')).json();
+  const deepseekEntries = (priceApi.effective || []).filter((e) => /deepseek-flash|deepseek-v4-flash/.test(e.id));
+  check('deepseek 旧模型名已补价', deepseekEntries.length >= 2
+    && deepseekEntries.every((e) => Number(e.input) === 1 && Number(e.output) === 4 && Number(e.cacheRead) === 0.02),
+    JSON.stringify(deepseekEntries.map((e) => ({ id: e.id, in: e.input, out: e.output, cr: e.cacheRead }))));
+  const scopeUnpriced = (priceApi.modelsUnpricedScope || []).filter((m) => Number(m.unpriced) > 0);
+  check('未计价清单排除范围外 provider',
+    scopeUnpriced.every((m) => m.provider !== 'codex-cli' && m.provider !== 'kimi-code'),
+    scopeUnpriced.map((m) => `${m.provider}/${m.model}`).join(','));
+
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
   await page.waitForTimeout(400);
@@ -298,6 +318,18 @@ try {
   await page.waitForTimeout(150);
   const unpricedRows = await page.locator('#unpricedPrices tr').count();
   check('未计价模型列表', unpricedRows >= 1, `${unpricedRows} 行`);
+  // 范围外工具（Codex CLI / Kimi Code）缺价属预期，不该出现在"欠价"清单里
+  const unpricedProviders = await page.evaluate(() =>
+    [...document.querySelectorAll('#unpricedPrices tbody tr')].map((tr) => tr.children[1]?.textContent.trim()));
+  check('未计价清单排除范围外工具',
+    !unpricedProviders.includes('Codex CLI') && !unpricedProviders.includes('Kimi Code'),
+    unpricedProviders.join('/'));
+  // deepseek-flash / deepseek-v4-flash 已补价（用户确认与 v4.1 同价），不该再列为未计价
+  const priceModels = await page.evaluate(() =>
+    [...document.querySelectorAll('#unpricedPrices tbody tr')].map((tr) => tr.children[0]?.textContent.trim()));
+  check('已补价模型不再列为未计价',
+    !priceModels.includes('deepseek-flash') && !priceModels.includes('deepseek-v4-flash'),
+    priceModels.join('/'));
 
   // 3b. 订阅固定成本全链路：添加 → 总览列示 → 删除
   const basePrices = await (await fetch(BASE + '/api/prices')).json();

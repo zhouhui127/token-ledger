@@ -580,6 +580,7 @@
     <div class="filters">
       <label>模型 <select id="modelSel"></select></label>
       <span class="sub" id="mMeta" style="font-size:12px;color:var(--faint)"></span>
+      <span class="sub" id="mMonthNote" style="font-size:12px;color:var(--warn-ink)"></span>
     </div>
     <div class="kpis">
       <div class="card kpi">
@@ -1364,7 +1365,9 @@ function renderPriceTable(p) {
 }
 
 function renderUnpricedPrices(p) {
-  const list = (p.models || []).filter((m) => Number(m.unpriced) > 0);
+  // 用范围内口径（modelsUnpricedScope）：范围外工具（Codex CLI / Kimi Code）缺价属预期，不算欠价
+  const src = p.modelsUnpricedScope || p.models || [];
+  const list = src.filter((m) => Number(m.unpriced) > 0);
   if (!list.length) {
     $('unpricedPrices').innerHTML = '<div class="empty">✓ 所有已采集模型均有价格</div>';
     return;
@@ -1420,6 +1423,14 @@ async function savePrices(extraEntry) {
 }
 
 /* ================= 模型深度 ================= */
+/** 该模型有数据的最近月份（跨月/新模型时回退用） */
+async function modelBestMonth(model) {
+  // /api/events 按 ts 倒序 → 第一条即最新数据
+  const e = await api('/api/events?model=' + encodeURIComponent(model) + '&limit=1');
+  const row = (e.rows || [])[0];
+  return row ? String(row.day).slice(0, 7) : null;
+}
+
 async function loadModelOptions() {
   const p = state.prices || (await api('/api/prices'));
   state.prices = p;
@@ -1434,6 +1445,20 @@ async function loadModel() {
   const q = new URLSearchParams({ model: state.model });
   if (state.month) q.set('month', state.month);
   const d = await api('/api/model?' + q.toString());
+  // 所选月该模型数据太少（刚跨月只有 1 天、新模型尚未使用）→ 回退到该模型有数据的最近月份
+  if ((d.days || []).length < 2) {
+    const fb = await modelBestMonth(state.model);
+    const origMonth = d.month;
+    if (fb && fb !== origMonth) {
+      q.set('month', fb);
+      Object.assign(d, await api('/api/model?' + q.toString()));
+      $('mMonthNote').textContent = `（${origMonth} 数据不足，已切到 ${fb}）`;
+    } else {
+      $('mMonthNote').textContent = '';
+    }
+  } else {
+    $('mMonthNote').textContent = '';
+  }
   const t = d.totals || {};
   const P = palette();
   const fx = d.settings ? d.settings.fxUsdToCny : 7.1;
@@ -1485,7 +1510,12 @@ function renderModelCharts(d) {
   }
   const pts = days.map((r, i) => [padL + iw * (i + 0.5) / n, padT + ih - ih * Number(r.hit || 0)]);
   if (pts.length) {
-    svg += `<polyline id="hitLine" points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${P.output}" stroke-width="2"/>`;
+    // 只有 1 个数据点时 polyline 的 bbox 面积为 0 → 元素被判定为不可见（截图/自动化都受影响）
+    // → 补一个微小的 y 差，保证 bbox 宽高都 > 0（视觉上仍是那条线）
+    const line = pts.length === 1
+      ? [[pts[0][0] - 5, pts[0][1] - 1], [pts[0][0] + 5, pts[0][1] + 1]]
+      : pts;
+    svg += `<polyline id="hitLine" points="${line.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${P.output}" stroke-width="2"/>`;
     pts.forEach((p, i) => {
       svg += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${P.output}" data-i="${i}"/>`;
     });

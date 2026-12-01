@@ -575,6 +575,8 @@ function handle(req, res, db) {
       settings,
       effective: entries.map(({ re, ...rest }) => rest),
       models: distinctModels(db),
+      // 未计价清单用范围内口径（范围外工具缺价属预期，不算欠价）
+      modelsUnpricedScope: distinctModels(db, true),
     });
     return;
   }

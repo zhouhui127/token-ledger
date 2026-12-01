@@ -379,16 +379,31 @@ export function costSplitRows(db, like) {
   `).all(like);
 }
 
+/**
+ * 范围外的 provider（数据保留但不纳入本工具的计价口径）。
+ * 未计价清单需排除它们，否则会把"范围外工具没配价"误报成"欠价"。
+ */
+export const OUT_OF_SCOPE_PROVIDERS = ['codex-cli', 'kimi-code'];
+
+const IN_SCOPE_FILTER = OUT_OF_SCOPE_PROVIDERS.map(() => 'provider <> ?').join(' AND ');
+
+/**
+ * 未计价模型清单（"该补价了"的行动项）。
+ * 只保留范围内 provider —— 范围外工具缺价属预期，不是欠价。
+ */
 export function unpricedModels(db, like) {
+  const params = [like, ...OUT_OF_SCOPE_PROVIDERS];
   return db.prepare(`
     SELECT model, provider,
            COUNT(*) AS events,
            SUM(total_tokens) AS tokens
     FROM usage_event
-    WHERE day LIKE ? AND cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL AND COALESCE(price_confidence,'') <> 'covered'
+    WHERE day LIKE ? AND cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL
+      AND COALESCE(price_confidence,'') <> 'covered'
+      AND ${IN_SCOPE_FILTER}
     GROUP BY model, provider
     ORDER BY tokens DESC
-  `).all(like);
+  `).all(...params);
 }
 
 export function providerHealth(db) {
@@ -422,14 +437,21 @@ export function eventsPage(db, { provider, model, day, limit = 50, offset = 0 } 
   return { total, rows };
 }
 
-export function distinctModels(db) {
+/**
+ * 全库模型清单（价格表页下拉选项来源）。
+ * inScopeOnly=true 时排除范围外 provider —— 用于"未计价清单"（避免范围外工具缺价被误报成欠价）。
+ */
+export function distinctModels(db, inScopeOnly = false) {
+  const filter = inScopeOnly ? ` AND ${IN_SCOPE_FILTER}` : '';
+  const params = inScopeOnly ? [...OUT_OF_SCOPE_PROVIDERS] : [];
   return db.prepare(`
     SELECT model, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens,
            SUM(CASE WHEN cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL AND COALESCE(price_confidence,'') <> 'covered' THEN 1 ELSE 0 END) AS unpriced
     FROM usage_event
+    WHERE 1=1 ${filter}
     GROUP BY model, provider
     ORDER BY tokens DESC
-  `).all();
+  `).all(...params);
 }
 
 export function sessionDetail(db, sessionId) {
@@ -626,13 +648,15 @@ export function rangeModels(db, from, to, limit = 20) {
 }
 
 export function rangeUnpriced(db, from, to) {
+  const params = [from, to, ...OUT_OF_SCOPE_PROVIDERS];
   return db.prepare(`
     SELECT model, provider, COUNT(*) AS events, SUM(total_tokens) AS tokens
     FROM usage_event
     WHERE day BETWEEN ? AND ? AND cost_usd IS NULL AND cost_cny IS NULL AND credit IS NULL
       AND COALESCE(price_confidence,'') <> 'covered'
+      AND ${IN_SCOPE_FILTER}
     GROUP BY model, provider ORDER BY tokens DESC
-  `).all(from, to);
+  `).all(...params);
 }
 
 export function rangeCostSplit(db, from, to) {

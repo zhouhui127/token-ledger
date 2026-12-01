@@ -111,6 +111,8 @@ npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
 每条带 `effectiveFrom/effectiveTo`（历史事件按事件日匹配版本，调价不回溯）、`source`、`confidence`
 （contract/official/placeholder）、峰谷字段（`peakHours/peakInput/peakOutput`，按请求本地小时区分）。
 展示层按手动固定汇率折 CNY（不接外部汇率接口）。
+**未计价清单只列范围内工具**（Codex CLI / Kimi Code 为范围外，缺价属预期，不算欠价）；
+模型改名时需补录旧名（如 `deepseek-flash` / `deepseek-v4-flash` 已按 `deepseek-v4.1-flash` 同价补录）。
 
 ## UI 视图
 
