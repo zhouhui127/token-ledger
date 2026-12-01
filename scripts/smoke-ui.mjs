@@ -262,6 +262,12 @@ try {
   check('未计价清单排除范围外 provider',
     scopeUnpriced.every((m) => m.provider !== 'codex-cli' && m.provider !== 'kimi-code'),
     scopeUnpriced.map((m) => `${m.provider}/${m.model}`).join(','));
+  // 范围内不应再有未计价模型（ZCode 已按"免费额度不计费"登记订阅 → covered）
+  check('范围内无未计价模型', scopeUnpriced.length === 0,
+    scopeUnpriced.map((m) => `${m.provider}/${m.model}=${m.unpriced}`).join(','));
+  const zcodeSub = (priceApi.settings.subscriptions || []).find((s) => (s.covers || []).includes('zcode'));
+  check('ZCode 免费额度订阅已登记', !!zcodeSub && Number(zcodeSub.monthlyCny) === 0,
+    JSON.stringify(zcodeSub || null));
 
   // 1b. 暗黑模式：切换 → 样式生效 → 图表跟随 → 刷新持久化 → 切回
   await page.click('#themeBtn');
@@ -317,7 +323,10 @@ try {
   await page.mouse.move(10, 10);
   await page.waitForTimeout(150);
   const unpricedRows = await page.locator('#unpricedPrices tr').count();
-  check('未计价模型列表', unpricedRows >= 1, `${unpricedRows} 行`);
+  // 范围内已无未计价模型 → 页面显示"✓ 所有已采集模型均有价格"（0 行表格）
+  const unpricedEmpty = await page.locator('#unpricedPrices .empty').count();
+  check('未计价模型列表（范围内已清空则显示空态）', unpricedRows >= 1 || unpricedEmpty === 1,
+    `${unpricedRows} 行 / 空态 ${unpricedEmpty}`);
   // 范围外工具（Codex CLI / Kimi Code）缺价属预期，不该出现在"欠价"清单里
   const unpricedProviders = await page.evaluate(() =>
     [...document.querySelectorAll('#unpricedPrices tbody tr')].map((tr) => tr.children[1]?.textContent.trim()));

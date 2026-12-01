@@ -1051,11 +1051,15 @@ function renderTools(s) {
     const costCny = Number(c.exactCny || 0) + Number(c.estimatedCny || 0);
     const hasCredit = Number(p.credit || 0) > 0;
     const covered = (s.subscriptionActive || []).some((x) => (x.covers || []).includes(p.provider));
+    // 订阅覆盖且无任何费用/额度消耗 → 该订阅是免费档，费用记 0（不是"等价参考"）
+    const freeCovered = covered && !hasCredit && costCny === 0 && Number(c.unpricedEvents || 0) === 0;
     const small = covered && hasCredit
       ? `credit ${fmtInt(p.credit)}（配额）· 参考 ${fmtMoney(costCny)}`
-      : hasCredit && !(s.settings && s.settings.creditToCny != null)
-        ? 'credit ' + Number(p.credit).toFixed(2)
-        : fmtMoney(costCny) + (covered ? '（订阅内等价参考）' : '') + (c.unpricedEvents ? ' · 待确认 ' + fmtInt(c.unpricedEvents) : '');
+      : freeCovered
+        ? '订阅内免费额度 · 不计费'
+        : hasCredit && !(s.settings && s.settings.creditToCny != null)
+          ? 'credit ' + Number(p.credit).toFixed(2)
+          : fmtMoney(costCny) + (covered ? '（订阅内等价参考）' : '') + (c.unpricedEvents ? ' · 待确认 ' + fmtInt(c.unpricedEvents) : '');
     return `<div class="toolrow">
       <span class="dot ok"></span>
       <div><div class="tname">${esc(plabel(p.provider))}${extraTag || ''}</div><div class="tstat">${fmtInt(p.events)} 次请求</div></div>

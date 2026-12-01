@@ -106,6 +106,8 @@ npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
    占位价、工具自算成本兜底；订阅覆盖但无官价的事件标「订阅已覆盖」零成本。
 3. **订阅固定成本**：月费单列（不混入 token 层）。订阅条目可声明 `covers`（覆盖工具）与
    `includedCredits`（月含额）；被覆盖工具的 credit 视为订阅+赠送配额消耗，边际 0。
+   免费档订阅（如 ZCode 免费额度 ¥0）同样登记在 `covers` 里：其 token 层既不估也不计金额，
+   标「订阅已覆盖」，分工具卡显示「订阅内免费额度 · 不计费」。
 
 价格表：内置 `src/core/prices.default.json` + 用户覆盖 `prices.user.json`（同 id 覆盖），
 每条带 `effectiveFrom/effectiveTo`（历史事件按事件日匹配版本，调价不回溯）、`source`、`confidence`
