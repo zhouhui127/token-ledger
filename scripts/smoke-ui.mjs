@@ -32,6 +32,11 @@ try {
   // 1. 总览渲染
   const kTokens = await page.textContent('#kTokens');
   check('总览 KPI token 渲染', kTokens && kTokens !== '–', kTokens);
+  // 缓存（v1.14.0）：重复请求应命中缓存（明显快于冷算）
+  const t0 = Date.now();
+  await fetch(BASE + '/api/summary');
+  const warmMs = Date.now() - t0;
+  check('总览 summary 有缓存（重复请求 < 400ms）', warmMs < 400, `${warmMs} ms`);
   const kCost = await page.textContent('#kCost');
   check('费用 KPI 渲染', kCost && kCost.includes('¥'), kCost);
   // 环比行（v1.12.0）：token / 费用 / 命中率应显示 vs 上月（同期）对比

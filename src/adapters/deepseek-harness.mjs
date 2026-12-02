@@ -48,6 +48,36 @@ export function detect() {
   };
 }
 
+/** 轻量探测（v1.14.0）：只判有无会话归档，找到第一个就停 */
+export function detectLite() {
+  for (const r of roots()) {
+    const dir = path.join(r, 'sessions');
+    if (!exists(dir)) continue;
+    let projs = [];
+    try { projs = fs.readdirSync(dir); } catch { continue; }
+    for (const proj of projs) {
+      const pdir = path.join(dir, proj);
+      let isDir = false;
+      try { isDir = fs.statSync(pdir).isDirectory(); } catch { continue; }
+      if (!isDir) continue;
+      let sessions = [];
+      try { sessions = fs.readdirSync(pdir); } catch { continue; }
+      for (const sess of sessions) {
+        const sdir = path.join(pdir, sess);
+        let isSdir = false;
+        try { isSdir = fs.statSync(sdir).isDirectory(); } catch { continue; }
+        if (!isSdir) continue;
+        let names = [];
+        try { names = fs.readdirSync(sdir); } catch { continue; }
+        if (names.some((n) => /^session\.v\d+\.jsonl\.zstd$/.test(n))) {
+          return { found: true, detail: '已检测到会话归档' };
+        }
+      }
+    }
+  }
+  return { found: false, detail: '未找到 ~/.dsh/sessions' };
+}
+
 function projectPathFor(file) {
   const wf = path.join(path.dirname(file), 'workspace.json');
   const w = safeJson(fs.readFileSync(wf, 'utf8').toString());

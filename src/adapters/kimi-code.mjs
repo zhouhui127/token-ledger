@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, exists } from '../core/paths.mjs';
 import { readNewLines, safeJson, sha1 } from '../core/jsonl.mjs';
-import { listByExt } from '../core/fs-walk.mjs';
+import { listByExt, hasFileByExt } from '../core/fs-walk.mjs';
 import { buildEvent } from './base.mjs';
 
 export const id = 'kimi-code';
@@ -47,6 +47,12 @@ export function detect() {
     detail: files.length ? `${files.length} 个 wire.jsonl` : '未找到 ~/.kimi-code/sessions',
     files,
   };
+}
+
+/** 轻量探测（v1.14.0）：只判有无数据，找到第一个就停 */
+export function detectLite() {
+  const found = roots().some((r) => hasFileByExt(path.join(r, 'sessions'), 'wire.jsonl'));
+  return { found, detail: found ? '已检测到会话日志' : '未找到 ~/.kimi-code/sessions' };
 }
 
 /**

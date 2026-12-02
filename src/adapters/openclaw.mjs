@@ -52,6 +52,29 @@ export function detect() {
   };
 }
 
+/** 轻量探测（v1.14.0）：只判有无会话文件，找到第一个就停 */
+export function detectLite() {
+  for (const r of roots()) {
+    const agentsDir = path.join(r, 'agents');
+    if (!exists(agentsDir)) continue;
+    let agents = [];
+    try { agents = fs.readdirSync(agentsDir); } catch { continue; }
+    for (const agent of agents) {
+      const dir = path.join(agentsDir, agent, 'sessions');
+      if (!exists(dir)) continue;
+      let names = [];
+      try { names = fs.readdirSync(dir); } catch { continue; }
+      for (const name of names) {
+        if (name.endsWith('.trajectory.jsonl') || name.endsWith('.trajectory-path.json')) continue;
+        if (name.endsWith('.jsonl') || name.includes('.jsonl.deleted.')) {
+          return { found: true, detail: '已检测到会话文件' };
+        }
+      }
+    }
+  }
+  return { found: false, detail: '未找到 ~/.openclaw/agents/*/sessions' };
+}
+
 function parseLines(lines, file, events, stats) {
   const sessionId = path.basename(file).split('.jsonl')[0];
   for (const { text } of lines) {

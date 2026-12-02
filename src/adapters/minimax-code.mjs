@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, exists } from '../core/paths.mjs';
 import { readNewLines, safeJson, sha1 } from '../core/jsonl.mjs';
-import { walkFiles } from '../core/fs-walk.mjs';
+import { walkFiles, hasFileByExt } from '../core/fs-walk.mjs';
 import { getMeta, setMeta } from '../core/db.mjs';
 import { buildEvent } from './base.mjs';
 
@@ -165,6 +165,15 @@ export function detect() {
       ? `${files.length} 个 messages.jsonl`
       : '未找到会话数据（已安装但尚无会话，或路径不同）',
     files,
+  };
+}
+
+/** 轻量探测（v1.14.0）：只判有无数据，找到第一个就停 */
+export function detectLite() {
+  const found = roots().some((r) => hasFileByExt(r, 'messages.jsonl'));
+  return {
+    found,
+    detail: found ? '已检测到会话数据' : '未找到会话数据（已安装但尚无会话，或路径不同）',
   };
 }
 

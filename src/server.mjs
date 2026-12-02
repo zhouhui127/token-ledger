@@ -20,7 +20,6 @@ import {
   finishImportBatch,
   hourSeries,
   hourSeriesRange,
-  hourTotals,
   insertEvents,
   listImportBatches,
   listMonths,
@@ -49,6 +48,7 @@ import {
   unpricedModels,
 } from './core/db.mjs';
 import { csvTemplate, parseImport } from './core/importer.mjs';
+import { TtlCache } from './core/cache.mjs';
 import { DATA_DIR, DB_PATH, HOME } from './core/paths.mjs';
 import {
   classifyPath,
@@ -200,6 +200,74 @@ function daemonStatus() {
   }
 }
 
+/**
+ * 从 hourSeries 推导 hours（兼容旧字段结构 hour/events/tokens/provider/weekday）
+ * v1.14.0：原先为 hours 单独跑一条 provider×星期×小时 的 GROUP BY（实测 52ms），
+ * 而 hourSeries 已含同样的小时维度 → 直接推导，省一次全表扫。
+ */
+function hoursFromSeries(hourSeries) {
+  const byHour = new Map();
+  for (const h of hourSeries) {
+    const cur = byHour.get(h.hour) || { hour: h.hour, events: 0, tokens: 0, providers: [] };
+    cur.events += Number(h.events || 0);
+    cur.tokens += Number(h.tokens || 0);
+    for (const p of Object.keys(h.providers || {})) {
+      if (!cur.providers.includes(p)) cur.providers.push(p);
+    }
+    byHour.set(h.hour, cur);
+  }
+  return [...byHour.values()].sort((a, b) => a.hour - b.hour);
+}
+
+// ── 缓存（v1.14.0）────────────────────────────────────────────
+// 目的：/api/summary 实测 1.1–2.1s（DB 聚合 ~570ms + 适配器 detect ~280ms），
+// 而数据由守护进程按分钟级同步刷新 → 短 TTL 缓存即可把重复加载压到接近 0。
+//
+// TTL 取值：前端每 60s 自动刷新一次总览 → 缓存 TTL 必须 > 60s，否则每次自动刷新都穿透缓存（等于没加）。
+// 取 90s：既覆盖自动刷新周期，又能在守护进程同步后较快看到新数据（同步后另由 invalidateCaches 立即失效）。
+const DETECT_TTL = 120_000;
+const SUMMARY_TTL = 90_000;
+const detectCache = new TtlCache(DETECT_TTL);
+const summaryCache = new TtlCache(SUMMARY_TTL);
+const rangeCache = new TtlCache(SUMMARY_TTL);
+const pricesCache = new TtlCache(SUMMARY_TTL);
+
+function invalidateCaches() {
+  summaryCache.invalidate();
+  rangeCache.invalidate();
+  detectCache.invalidate();
+  pricesCache.invalidate();
+}
+
+/**
+ * 守护进程入库后会写 last-sync.json → 用它的 ts 当"数据版本号"。
+ * 版本变了 → 缓存作废（否则新同步的数据要等 TTL 到期才可见）。
+ */
+let lastSyncStamp = null;
+function syncStamp() {
+  try {
+    const st = fs.statSync(path.join(DATA_DIR, 'last-sync.json')).mtimeMs;
+    if (st !== lastSyncStamp) {
+      lastSyncStamp = st;
+      invalidateCaches();
+    }
+  } catch {
+    // 报告文件不存在（还没同步过）→ 忽略
+  }
+  return lastSyncStamp;
+}
+
+/**
+ * 适配器检测结果（带 TTL 缓存 + 轻量模式）
+ * detectLite 只判"有没有数据"，不遍历全树（82ms → 0.7ms/个）；UI 状态卡不需要精确文件数。
+ */
+function detectAdapters() {
+  return detectCache.fetch('all', () => ADAPTERS.map((a) => {
+    const det = typeof a.detectLite === 'function' ? a.detectLite() : a.detect();
+    return { adapter: a, det };
+  }));
+}
+
 function buildSummary(db, month) {
   const months = listMonths(db);
   const active = month || months[0]?.month || currentMonth();
@@ -261,17 +329,20 @@ function buildSummary(db, month) {
     };
   }
 
+  const hourSeriesFolded = foldHourSeries(hourSeries(db, like), settings);
+
   return {
     month: active,
     months,
     overall: overallTotals(db),
     totals,
-    prev: monthTotals(db, `${prevMonth(active)}%`),
-    mom,
+    mom,                       // 环比用（v1.12.0 起前端只用 mom，不再需要 prev 整月聚合）
     days: daysOfMonth(active),
     series: providerDaySeries(db, like),
-    hours: hourTotals(db, like),
-    hourSeries: foldHourSeries(hourSeries(db, like), settings),
+    // hours 从 hourSeries 推导（原先单独跑一条 provider×星期×小时 的 GROUP BY，
+    // 实测 52ms 且前端从未消费 → 不再重复扫表）
+    hours: hoursFromSeries(hourSeriesFolded),
+    hourSeries: hourSeriesFolded,
     projects: foldProjects(projectTotals(db, `${active}-01`, lastDayOf(active)), settings),
     providers: providerDayTotals(db, like),
     models: modelTotals(db, like, 30),
@@ -288,10 +359,9 @@ function buildSummary(db, month) {
     widget: { ...(settings.widget || DEFAULT_WIDGET), running: widgetRunning() },
     daemon: daemonStatus(),
     lastSync: readLastSync(),
-    adapters: ADAPTERS.map((a) => {
-      const det = a.detect();
-      return { id: a.id, name: a.name, found: det.found, detail: det.detail };
-    }),
+    adapters: detectAdapters().map(({ adapter, det }) => ({
+      id: adapter.id, name: adapter.name, found: det.found, detail: det.detail,
+    })),
     dbPath: DB_PATH,
     generatedAt: Date.now(),
   };
@@ -538,7 +608,11 @@ function handle(req, res, db) {
 
   if (url.pathname === '/api/summary') {
     const month = url.searchParams.get('month') || undefined;
-    sendJson(res, 200, buildSummary(db, month));
+    // 按月份键缓存（v1.14.0）：重复加载总览不再重扫目录 + 重跑聚合
+    syncStamp();                        // 守护进程入库后自动作废缓存
+    const key = month || 'auto';
+    const payload = summaryCache.fetch(key, () => buildSummary(db, month));
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -582,6 +656,7 @@ function handle(req, res, db) {
         });
         const inserted = insertEvents(db, events, batchId);
         finishImportBatch(db, batchId, inserted);
+        invalidateCaches();          // 导入了新事件 → 缓存作废
 
         sendJson(res, 200, {
           dry: false,
@@ -618,6 +693,7 @@ function handle(req, res, db) {
           sendJson(res, 404, { error: `批次 #${id} 不存在` });
           return;
         }
+        invalidateCaches();          // 撤销导入 → 缓存作废
         sendJson(res, 200, { id, deleted: result.deleted });
       } catch (err) {
         sendJson(res, 500, { error: String(err?.message || err) });
@@ -629,10 +705,9 @@ function handle(req, res, db) {
   if (url.pathname === '/api/status') {
     sendJson(res, 200, {
       dbPath: DB_PATH,
-      adapters: ADAPTERS.map((a) => {
-        const det = a.detect();
-        return { id: a.id, name: a.name, found: det.found, detail: det.detail };
-      }),
+      adapters: detectAdapters().map(({ adapter, det }) => ({
+        id: adapter.id, name: adapter.name, found: det.found, detail: det.detail,
+      })),
     });
     return;
   }
@@ -642,10 +717,19 @@ function handle(req, res, db) {
     sendJson(res, 200, {
       daemon: daemonStatus(),
       providers: health,
-      adapters: ADAPTERS.map((a) => {
-        const det = a.detect();
-        return { id: a.id, name: a.name, found: det.found, detail: det.detail };
-      }),
+      adapters: detectAdapters().map(({ adapter, det }) => ({
+        id: adapter.id, name: adapter.name, found: det.found, detail: det.detail,
+      })),
+    });
+    return;
+  }
+
+  // 缓存状态（v1.14.0）：排查"加载慢"用
+  if (url.pathname === '/api/cache') {
+    sendJson(res, 200, {
+      summary: { ...summaryCache.stats(), ttlMs: SUMMARY_TTL },
+      range: { ...rangeCache.stats(), ttlMs: SUMMARY_TTL },
+      detect: { ...detectCache.stats(), ttlMs: DETECT_TTL },
     });
     return;
   }
@@ -656,6 +740,7 @@ function handle(req, res, db) {
         const cursor = loadCursor();
         const out = runSync(db, ADAPTERS, cursor);
         saveCursor(cursor);
+        invalidateCaches();          // 新入库 → 缓存作废
         sendJson(res, 200, out);
       } catch (err) {
         sendJson(res, 500, { error: String(err?.message || err) });
@@ -666,16 +751,20 @@ function handle(req, res, db) {
 
   // ---- 价格表 ----
   if (url.pathname === '/api/prices' && req.method === 'GET') {
-    const { defaults, user, entries, settings } = loadPricing(true);
-    sendJson(res, 200, {
-      defaults,
-      user,
-      settings,
-      effective: entries.map(({ re, ...rest }) => rest),
-      models: distinctModels(db),
-      // 未计价清单用范围内口径（范围外工具缺价属预期，不算欠价）
-      modelsUnpricedScope: distinctModels(db, true),
+    // v1.14.0：缓存（实测 298ms → ~5ms；价格表页常开）
+    const payload = pricesCache.fetch('all', () => {
+      const { defaults, user, entries, settings } = loadPricing(true);
+      return {
+        defaults,
+        user,
+        settings,
+        effective: entries.map(({ re, ...rest }) => rest),
+        models: distinctModels(db),
+        // 未计价清单用范围内口径（范围外工具缺价属预期，不算欠价）
+        modelsUnpricedScope: distinctModels(db, true),
+      };
     });
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -692,6 +781,7 @@ function handle(req, res, db) {
             }
           }
           saveUserPrices(payload.userEntries);
+          invalidateCaches();          // 价格表变了 → 缓存作废
         }
         if (payload.settings && typeof payload.settings === 'object') {
           const patch = {};
@@ -751,6 +841,7 @@ function handle(req, res, db) {
             patch.subscriptions = payload.settings.subscriptions;
           }
           saveSettings(patch);
+          invalidateCaches();          // 汇率/订阅/预算变了 → 缓存作废
         }
         const stats = repriceAll(db);
         sendJson(res, 200, { ok: true, reprice: stats, settings: loadPricing(true).settings });
@@ -765,6 +856,7 @@ function handle(req, res, db) {
     readBody(req).then(() => {
       try {
         const stats = repriceAll(db);
+        invalidateCaches();          // 费用重算 → 缓存作废
         sendJson(res, 200, stats);
       } catch (err) {
         sendJson(res, 500, { error: String(err?.message || err) });
@@ -923,7 +1015,8 @@ function handle(req, res, db) {
     }
     const { settings } = loadPricing();
     const days = dateList(from, to);
-    sendJson(res, 200, {
+    syncStamp();                        // 守护进程入库后自动作废缓存
+    const payload = rangeCache.fetch(`${from}~${to}`, () => ({
       label: `${from} ~ ${to}`,
       from,
       to,
@@ -939,7 +1032,8 @@ function handle(req, res, db) {
       costSeries: foldDayCost(rangeCostByDay(db, from, to), settings),
       settings,
       generatedAt: Date.now(),
-    });
+    }));
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -975,6 +1069,7 @@ function handle(req, res, db) {
           }
         }
         saveSettings({ widget: next });
+        invalidateCaches();          // 挂件设置变了 → 缓存作废（summary 里有 widget 状态）
         // 生效：关 → 结束挂件进程；开 → 未运行则拉起（设置会由挂件轮询 mini.txt 自应用）
         if (next.enabled && !widgetRunning()) startWidget();
         if (!next.enabled) stopWidget();
