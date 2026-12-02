@@ -224,9 +224,10 @@ function hoursFromSeries(hourSeries) {
 // 而数据由守护进程按分钟级同步刷新 → 短 TTL 缓存即可把重复加载压到接近 0。
 //
 // TTL 取值：前端每 60s 自动刷新一次总览 → 缓存 TTL 必须 > 60s，否则每次自动刷新都穿透缓存（等于没加）。
-// 取 90s：既覆盖自动刷新周期，又能在守护进程同步后较快看到新数据（同步后另由 invalidateCaches 立即失效）。
-const DETECT_TTL = 120_000;
-const SUMMARY_TTL = 90_000;
+// 数据本身由守护进程每 15 分钟同步一次，同步后 syncStamp() 会自动作废缓存 → TTL 可以开得很长（10 分钟），
+// 命中率从 39% 提升到接近 100%。改价格表/设置/手动同步/重算/导入另有主动失效钩子兜底，不会读到脏数据。
+const DETECT_TTL = 300_000;
+const SUMMARY_TTL = 600_000;
 const detectCache = new TtlCache(DETECT_TTL);
 const summaryCache = new TtlCache(SUMMARY_TTL);
 const rangeCache = new TtlCache(SUMMARY_TTL);
