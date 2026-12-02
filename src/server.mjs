@@ -32,6 +32,7 @@ import {
   monthTotals,
   openDb,
   overallTotals,
+  projectTotals,
   providerDaySeries,
   providerDayTotals,
   providerHealth,
@@ -48,7 +49,15 @@ import {
   unpricedModels,
 } from './core/db.mjs';
 import { csvTemplate, parseImport } from './core/importer.mjs';
-import { DATA_DIR, DB_PATH } from './core/paths.mjs';
+import { DATA_DIR, DB_PATH, HOME } from './core/paths.mjs';
+import {
+  classifyPath,
+  displayPath,
+  KIND_HOME,
+  KIND_NOPATH,
+  KIND_OTHER,
+  KIND_PROJECT,
+} from './core/project-path.mjs';
 import { buildReportMd } from './core/report-md.mjs';
 import { zipStore, zipRead } from './core/zip.mjs';
 import { closeDb } from './core/db.mjs';
@@ -122,6 +131,13 @@ function prevMonth(month) {
   const [y, m] = month.split('-').map(Number);
   const d = new Date(y, m - 2, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 该月最后一天（YYYY-MM-DD） */
+function lastDayOf(month) {
+  const [y, m] = month.split('-').map(Number);
+  const total = new Date(y, m, 0).getDate();
+  return `${month}-${String(total).padStart(2, '0')}`;
 }
 
 function daysOfMonth(month) {
@@ -256,6 +272,7 @@ function buildSummary(db, month) {
     series: providerDaySeries(db, like),
     hours: hourTotals(db, like),
     hourSeries: foldHourSeries(hourSeries(db, like), settings),
+    projects: foldProjects(projectTotals(db, `${active}-01`, lastDayOf(active)), settings),
     providers: providerDayTotals(db, like),
     models: modelTotals(db, like, 30),
     sessions: sessionTotals(db, like, 8),
@@ -337,6 +354,57 @@ function foldHourSeries(rows, settings) {
       exactCny: 0, estimatedCny: 0, providers: {},
     });
   }
+  return out;
+}
+
+/**
+ * 按项目聚合折叠（v1.13.0）：DB 的 (project_path, provider) 行 → 按分类归并
+ * · kind=project  真实工作目录（参与项目排名）
+ * · kind=home     用户主目录
+ * · kind=other    会话/临时/工具内部目录（折叠，不进项目排名）
+ * · kind=nopath   provider 未记录路径
+ * 各档位之和 = 全量，卡片数字与总览对得上。
+ */
+function foldProjects(rows, settings) {
+  const fx = Number(settings.fxUsdToCny) || 7.1;
+  const byKey = new Map();
+  for (const r of rows) {
+    const c = classifyPath(r.project_path, HOME);
+    const label = c.kind === KIND_PROJECT ? displayPath(r.project_path, HOME) : c.label;
+    let g = byKey.get(c.key);
+    if (!g) {
+      g = {
+        key: c.key, label, kind: c.kind, events: 0, tokens: 0,
+        input_fresh: 0, cache_read: 0, cache_write: 0, output: 0,
+        costCny: 0, credit: 0, providers: new Map(),
+      };
+      byKey.set(c.key, g);
+    }
+    g.events += Number(r.events || 0);
+    g.tokens += Number(r.tokens || 0);
+    for (const k of ['input_fresh', 'cache_read', 'cache_write', 'output']) g[k] += Number(r[k] || 0);
+    g.costCny += Number(r.cost_cny || 0) + Number(r.cost_usd || 0) * fx;
+    g.credit += Number(r.credit || 0);
+    const pv = g.providers.get(r.provider) || { provider: r.provider, events: 0, tokens: 0 };
+    pv.events += Number(r.events || 0);
+    pv.tokens += Number(r.tokens || 0);
+    g.providers.set(r.provider, pv);
+  }
+  const out = [...byKey.values()].map((g) => ({
+    key: g.key,
+    label: g.label,
+    kind: g.kind,
+    events: g.events,
+    tokens: g.tokens,
+    input_fresh: g.input_fresh,
+    cache_read: g.cache_read,
+    cache_write: g.cache_write,
+    output: g.output,
+    costCny: g.costCny,
+    credit: g.credit,
+    providers: [...g.providers.values()].sort((a, b) => b.tokens - a.tokens),
+  }));
+  out.sort((a, b) => b.tokens - a.tokens);
   return out;
 }
 
@@ -863,6 +931,7 @@ function handle(req, res, db) {
       days,
       series: rangeSeries(db, from, to),
       hourSeries: foldHourSeries(hourSeriesRange(db, from, to), settings),
+      projects: foldProjects(projectTotals(db, from, to), settings),
       providers: rangeProviders(db, from, to),
       models: rangeModels(db, from, to, 20),
       unpriced: rangeUnpriced(db, from, to),

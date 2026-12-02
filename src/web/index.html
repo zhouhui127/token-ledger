@@ -415,6 +415,22 @@
       </div>
     </div>
 
+    <div class="card trendcard">
+      <div class="card-h">
+        <div class="hd-t"><h2>按项目聚合</h2><span class="sub" id="projSub">按工作目录统计 · 会话/临时目录单列</span></div>
+      </div>
+      <div class="card-b" style="padding-top:4px">
+        <table>
+          <thead><tr>
+            <th>项目</th><th>工具</th>
+            <th class="r">请求</th><th class="r">token</th><th class="r">费用¥</th><th class="r">占比</th>
+          </tr></thead>
+          <tbody id="projRows"></tbody>
+        </table>
+        <div class="hint" id="projNote" style="margin-top:10px"></div>
+      </div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <div class="card-h"><h2>分工具</h2><span class="sub">采集状态与用量</span></div>
@@ -796,6 +812,7 @@ function renderAll() {
   renderCalendar(s);
   renderTools(s);
   renderModels(s);
+  renderProjects(s);
   renderSessions(s);
   renderUnpricedOverview(s);
   $('foot').textContent = `数据库：${(s.dbPath || (state.summary && state.summary.dbPath)) || ''} · 全部数据仅保存在本机 · 页面生成于 ${new Date(s.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`;
@@ -1156,6 +1173,67 @@ function renderModels(s) {
       <td>${conf ? confBadge(conf) : confBadge(m.unpriced > 0 ? 'placeholder' : 'contract')}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="5" class="empty">暂无数据</td></tr>';
+}
+
+/**
+ * 按项目聚合卡（v1.13.0）
+ * 分两层如实呈现：
+ *   · 真项目（claude-code / codex-cli 等记录的工作目录）→ 排名区
+ *   · 会话/临时目录、未提供路径、用户主目录 → 单列在下方（不混进排名）
+ * 各档位 token 之和 = 全量（与总览对得上）。
+ */
+function renderProjects(s) {
+  const rows = s.projects || [];
+  const totalTok = rows.reduce((a, r) => a + Number(r.tokens || 0), 0);
+  const proj = rows.filter((r) => r.kind === 'project');
+  const others = rows.filter((r) => r.kind !== 'project');
+  const maxTok = Math.max(1, ...proj.map((r) => Number(r.tokens || 0)));
+
+  const cell = (r) => {
+    const pct = totalTok > 0 ? (Number(r.tokens || 0) / totalTok) * 100 : 0;
+    const provs = (r.providers || []).map((p) => plabel(p.provider)).join('、');
+    const w = Math.max(2, (Number(r.tokens || 0) / maxTok) * 100);
+    return `<tr>
+      <td title="${esc(r.label)}">${esc(r.label)}</td>
+      <td style="color:var(--faint)">${esc(provs)}</td>
+      <td class="r num">${fmtInt(r.events)}</td>
+      <td class="r num">${fmtTok(r.tokens)}</td>
+      <td class="r num">${Number(r.credit) > 0 && Number(r.costCny) === 0
+        ? 'credit ' + Number(r.credit).toFixed(1) : fmtMoney(r.costCny)}</td>
+      <td class="r num" style="min-width:92px">
+        <span style="display:inline-block;width:${w}%;max-width:88px;height:6px;border-radius:3px;background:var(--accent);opacity:.5;vertical-align:middle"></span>
+        <span style="color:var(--faint);margin-left:6px">${pct.toFixed(1)}%</span>
+      </td>
+    </tr>`;
+  };
+
+  const otherRows = others.map((r) => `<tr style="color:var(--faint)">
+      <td>${esc(r.label)}</td>
+      <td>${esc((r.providers || []).map((p) => plabel(p.provider)).join('、'))}</td>
+      <td class="r num">${fmtInt(r.events)}</td>
+      <td class="r num">${fmtTok(r.tokens)}</td>
+      <td class="r num">${fmtMoney(r.costCny)}</td>
+      <td class="r num">${(totalTok > 0 ? (Number(r.tokens || 0) / totalTok) * 100 : 0).toFixed(1)}%</td>
+    </tr>`).join('');
+
+  $('projRows').innerHTML =
+    (proj.length
+      ? proj.map(cell).join('')
+      : '<tr><td colspan="6" class="empty">本区间暂无记录工作目录的采集路径</td></tr>')
+    + (otherRows ? `<tr><td colspan="6" style="padding-top:12px;color:var(--faint);font-size:12px">非项目来源（不参与项目排名）</td></tr>${otherRows}` : '');
+
+  const projTok = proj.reduce((a, r) => a + Number(r.tokens || 0), 0);
+  const cover = totalTok > 0 ? (projTok / totalTok) * 100 : 0;
+  $('projSub').textContent = proj.length
+    ? `${proj.length} 个项目 · 覆盖 ${cover.toFixed(1)}% token`
+    : '按工作目录统计 · 会话/临时目录单列';
+  const otherTok = totalTok - projTok;
+  $('projNote').innerHTML = others.length
+    ? `说明：仅 claude-code / codex-cli 等工具记录真实工作目录；WorkBuddy 记录的是会话快照目录、
+       deepseek-harness / openclaw 等未记录路径 —— 这些合计
+       <b>${fmtTok(otherTok)}</b>（${(totalTok > 0 ? (otherTok / totalTok) * 100 : 0).toFixed(1)}%）
+       已单列在上方，不计入项目排名。`
+    : '';
 }
 
 function renderSessions(s) {

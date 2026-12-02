@@ -49,8 +49,26 @@ try {
   check('分工具行渲染', tools >= 2, `${tools} 个工具`);
   const models = await page.locator('#modelRows tr').count();
   check('Top 模型表渲染', models >= 3, `${models} 行`);
+  // 按项目聚合（v1.13.0）：项目排名 + 非项目来源分层，各档位之和 = 全量
+  const projRows = await page.locator('#projRows tr').count();
+  check('按项目聚合表渲染', projRows >= 1, `${projRows} 行`);
+  const projApi = (await (await fetch(BASE + '/api/summary')).json()).projects || [];
+  const projKinds = [...new Set(projApi.map((r) => r.kind))];
+  check('项目分类含真实项目与非项目档位',
+    projKinds.includes('project') && projKinds.some((k) => k === 'other' || k === 'nopath' || k === 'home'),
+    projKinds.join(','));
+  const projSum = projApi.reduce((a, r) => a + Number(r.tokens || 0), 0);
+  const totTokens = Number((await (await fetch(BASE + '/api/summary')).json()).totals.tokens || 0);
+  check('项目各档位 token 之和 = 全量', Math.abs(projSum - totTokens) < 1, `${projSum} vs ${totTokens}`);
+  // 提示条是"状态驱动"的：未计价 / 守护未跑 / credit 未设系数 / 超预算 / 同步异常
+  // v1.11 起范围内未计价已清零、credit 系数已设 → 条件可能全部不成立，此时应为空
   const alerts = await page.locator('#alerts .alert').count();
-  check('提示条渲染（含未计价/credit 提醒）', alerts >= 1, `${alerts} 条`);
+  const sumAlert = await (await fetch(BASE + '/api/summary')).json();
+  const shouldAlert = (sumAlert.unpriced || []).length > 0
+    || !(sumAlert.daemon && sumAlert.daemon.running)
+    || (sumAlert.settings && sumAlert.settings.creditToCny == null && Number(sumAlert.cost && sumAlert.cost.credit) > 0);
+  check('提示条按状态渲染', shouldAlert ? alerts >= 1 : alerts === 0,
+    `${alerts} 条 / 应提示=${shouldAlert}`);
   const daemonTxt = await page.textContent('#daemonText');
   check('守护进程状态显示', daemonTxt.includes('运行中'), daemonTxt);
 

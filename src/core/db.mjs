@@ -679,3 +679,26 @@ export function rangeCostByDay(db, from, to) {
     FROM usage_event WHERE day BETWEEN ? AND ? GROUP BY day, cost_estimated ORDER BY day
   `).all(from, to);
 }
+
+/**
+ * 按项目（工作目录）聚合（v1.13.0）
+ * 按 (project_path, provider) 分组，带 token 四分与费用原币；
+ * 路径的"是否算真项目"由 core/project-path.mjs 分类（会话/临时目录折叠）。
+ */
+export function projectTotals(db, from, to) {
+  return db.prepare(`
+    SELECT project_path, provider,
+           COUNT(*) AS events,
+           COALESCE(SUM(input_fresh),0) AS input_fresh,
+           COALESCE(SUM(cache_read),0) AS cache_read,
+           COALESCE(SUM(cache_write),0) AS cache_write,
+           COALESCE(SUM(output),0) AS output,
+           COALESCE(SUM(total_tokens),0) AS tokens,
+           COALESCE(SUM(cost_usd),0) AS cost_usd,
+           COALESCE(SUM(cost_cny),0) AS cost_cny,
+           COALESCE(SUM(credit),0) AS credit
+    FROM usage_event
+    WHERE day BETWEEN ? AND ?
+    GROUP BY project_path, provider
+  `).all(from, to);
+}
