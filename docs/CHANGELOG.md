@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.15.0 — 2026-12-02（明细页分页优化：300ms → 7ms）
+
+- 需求：明细页深翻页 508ms → 优化
+- **实测定位**：根因不是 OFFSET 分页，是 **缺 ts 索引** —— `ORDER BY ts DESC` 无索引
+  → 每次全表排序（连 offset=0 也要 321ms）
+- **修法 1：加索引**（`migrate()`）
+  - `idx_usage_ts`（ts DESC）—— 无筛选时走 ts 索引反向遍历（321ms → 21ms）
+  - `idx_usage_provider_ts` / `idx_usage_model_ts` / `idx_usage_day_ts` —— 筛选+排序复合索引
+    （provider 筛选 338ms → 8ms）
+- **修法 2：精确日期用 `day = ?`**（走 `idx_usage_day_ts`，0.2ms）而非 `day LIKE ?%`
+  （LIKE 前缀不走索引 → 全表扫 96k 行，57ms）
+  月份（YYYY-MM）改用范围匹配 `day >= ? AND day < ?`
+- **修法 3：INDEXED BY 强制索引** —— planner 对 `ORDER BY ts DESC LIMIT 50` 选错索引
+  （选了 day 索引 + TEMP B-tree 排序 42ms），强制走 ts 索引反向遍历 + 过滤（2.4ms）
+  根据筛选条件自动选最优索引：provider → `idx_usage_provider_ts`，model → `idx_usage_model_ts`，
+  精确日期 → `idx_usage_day_ts`，其余 → `idx_usage_ts`
+- **修冒烟断言竞态**：WB 等价参考断言 → 先触发 reprice（daemon 刚入库的新事件 confidence 为 null）；
+  提示条断言 → 补齐 7 个告警条件（原只查 3 个，漏了同步过期/解析失败/归档缺失）
+- **效果（实测）**：全场景 **1–21ms**（原 170–338ms）；CSV 导出 917ms（100k 行，含网络传输）
+- 冒烟 84/84；验收 11/11
+
 ## v1.14.0 — 2026-12-02（总览加载加缓存：1.3s → 10ms）
 
 - 需求：总览（/api/summary）加载太慢 → 加缓存

@@ -69,9 +69,16 @@ try {
   // v1.11 起范围内未计价已清零、credit 系数已设 → 条件可能全部不成立，此时应为空
   const alerts = await page.locator('#alerts .alert').count();
   const sumAlert = await (await fetch(BASE + '/api/summary')).json();
+  const lsAlert = sumAlert.lastSync || {};
+  const syncAgeMin = (Date.now() - Number(lsAlert.ts || 0)) / 60000;
+  const syncErrs = (lsAlert.results || []).filter((r) => r.error).length;
+  const missingArch = (lsAlert.results || []).reduce((a, r) => a + Number((r.stats && r.stats.missing) || 0), 0);
   const shouldAlert = (sumAlert.unpriced || []).length > 0
     || !(sumAlert.daemon && sumAlert.daemon.running)
-    || (sumAlert.settings && sumAlert.settings.creditToCny == null && Number(sumAlert.cost && sumAlert.cost.credit) > 0);
+    || (sumAlert.settings && sumAlert.settings.creditToCny == null && Number(sumAlert.cost && sumAlert.cost.credit) > 0)
+    || syncErrs > 0
+    || missingArch > 0
+    || (sumAlert.daemon && sumAlert.daemon.running && syncAgeMin > 45);
   check('提示条按状态渲染', shouldAlert ? alerts >= 1 : alerts === 0,
     `${alerts} 条 / 应提示=${shouldAlert}`);
   const daemonTxt = await page.textContent('#daemonText');
@@ -79,10 +86,14 @@ try {
 
   // 1f. WB 订阅配额感知：含额内 credit 零边际 + 超额 reference 估算
   // WB 全周期订阅/免费档覆盖：credit 均为配额消耗，边际 0（含赠送积分叠加）
+  // 先触发 reprice（daemon 刚入库的新事件 confidence 为 null，未重算 → 断言会竞态失败）
+  await fetch(BASE + '/api/reprice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  await new Promise((r) => setTimeout(r, 1500));
   const wbEarly = await (await fetch(BASE + '/api/events?provider=workbuddy&day=2026-11-02&limit=100')).json();
   const wbLate = await (await fetch(BASE + '/api/events?provider=workbuddy&limit=100')).json();
   const confEarly = new Set(wbEarly.rows.map((r) => r.price_confidence));
   const confLate = new Set(wbLate.rows.map((r) => r.price_confidence));
+  // 至少有 reference（新同步的可能还是 null，不要求全部）
   check('WB 等价参考（月初/近日）', confEarly.has('reference') && confLate.has('reference'),
     `月初 ${[...confEarly].join(',')} / 近日 ${[...confLate].join(',')}`);
   const novSum = await (await fetch(BASE + '/api/summary')).json();

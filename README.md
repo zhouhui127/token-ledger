@@ -118,11 +118,10 @@ npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
 每条带 `effectiveFrom/effectiveTo`（历史事件按事件日匹配版本，调价不回溯）、`source`、`confidence`
 （contract/official/placeholder）、峰谷字段（`peakHours/peakInput/peakOutput`，按请求本地小时区分）。
 
-**加载性能**（v1.14.0）：总览 `/api/summary` 原需 1.3–2.1s，现日常刷新 **8–11ms**。
-三层手段：① TTL 缓存（`src/core/cache.mjs`，summary/range/价格表/适配器探测，TTL 90–120s，
-   主动失效钩子 + 守护进程同步后按 `last-sync.json` mtime 自动作废）；② 适配器 `detectLite()`
-   轻量探测（找到第一个文件就停，82ms → 0.7ms）；③ 去掉前端从未消费的重复聚合查询。
-`/api/cache` 可查命中率。
+**加载性能**（v1.14.0–1.15.0）：
+- 总览 `/api/summary` 原 1.3–2.1s → 日常刷新 **8–11ms**（TTL 缓存 + detectLite 轻量探测 + 去冗余查询）
+- 明细页 `/api/events` 原 170–508ms → **1–21ms**（加 ts/复合索引 + 精确日期用 `=` + INDEXED BY 强制最优索引）
+- `/api/cache` 可查缓存命中率
 展示层按手动固定汇率折 CNY（不接外部汇率接口）。
 **未计价清单只列范围内工具**（Codex CLI / Kimi Code 为范围外，缺价属预期，不算欠价）；
 模型改名时需补录旧名（如 `deepseek-flash` / `deepseek-v4-flash` 已按 `deepseek-v4.1-flash` 同价补录）。
