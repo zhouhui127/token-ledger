@@ -7,7 +7,7 @@
 
 ## 安装 / 下载
 
-**给朋友（推荐）**：下载 [Releases](https://github.com/<owner>/token-ledger/releases) 里的
+**给朋友（推荐）**：下载 [Releases](./releases) 里的
 `token-ledger-v*.zip` → 解压 → 双击 `install.cmd` → 自动装便携 Node、建桌面快捷方式、打开应用。
 详见 [README-FRIEND.md](README-FRIEND.md)。
 
