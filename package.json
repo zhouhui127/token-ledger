@@ -1,9 +1,19 @@
 {
-  "name": "token-dashboard",
-  "version": "1.15.0",
+  "name": "token-ledger",
+  "version": "1.16.0",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "description": "Local-first AI agent token usage collector",
+  "keywords": [
+    "token",
+    "llm",
+    "usage",
+    "dashboard",
+    "local-first",
+    "claude-code",
+    "cost"
+  ],
   "engines": {
     "node": ">=22.5"
   },
@@ -25,7 +35,6 @@
     "accept": "node --disable-warning=ExperimentalWarning scripts/accept.mjs",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke-ui.mjs",
     "launch": "node --disable-warning=ExperimentalWarning scripts/launch.mjs",
-    "launch:mini": "node --disable-warning=ExperimentalWarning scripts/launch-mini.mjs",
     "shortcut": "powershell -File scripts/install-shortcut.ps1",
     "dist": "node scripts/make-dist.mjs",
     "verify": "npm run accept && npm run smoke"

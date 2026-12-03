@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.16.0 — 2026-12-03（开源发布准备）
+
+- **新增 MIT LICENSE**，README 补「安装 / 下载」与「许可证」章节
+- **隐私脱敏**（对外分享前逐项排查）：
+  - 页脚原先直接打印数据库绝对路径（含 Windows 用户名）→ 改为只显示目录名 `~/usage.db`
+  - 4 张文档截图全部从**脱敏演示库**重截（`demo-user` / `demo-project-*`），无真实路径残留
+  - 文档截图工具链：挂件是分层窗口（LAYERED），`CopyFromScreen` / `BitBlt+CAPTUREBLT` 都只能抓到
+    后面的窗口 → 挂件新增 `--shot <path>`，直接用同一套 `DrawContent` 自绘离屏导出 PNG（所见即所得）
+- **仓库卫生**：包名 `token-dashboard` → `token-ledger`；版本对齐 1.16.0；补 `license` 字段；
+  删除指向已移除文件的 `npm run launch:mini` 脚本项；`.gitignore` 排除 `dist/`
+- 全量扫描：跟踪文件 + 完整 git 历史（37 次提交）均无用户名 / 路径 / 账号 / 密钥残留
+- 冒烟 84/84
+
 ## v1.15.0 — 2026-12-02（明细页分页优化：300ms → 7ms）
 
 - 需求：明细页深翻页 508ms → 优化

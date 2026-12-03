@@ -3,7 +3,7 @@
 本地优先的 Windows 桌面统计工具：采集本机 AI Agent 工具的每日 token 消耗，按版本化价格表做费用估算，
 区分**精确 / 估算 / 订阅固定成本**三层账。数据 100% 留在本机（SQLite + JSON），无任何云端上传。
 
-版本：v1.13.0（2026-12-02 按项目聚合 + 环比行 + 补价 + 24 小时柱状图 + 挂件可拖动）
+版本：v1.16.0（2026-12-03 开源发布：MIT 许可 + 脱敏截图 + 挂件 `--shot` 导出；v1.13–1.15 按项目聚合 / 24 小时柱状图 / 缓存与分页提速）
 
 ## 安装 / 下载
 
@@ -121,7 +121,7 @@ npm run backfill     # 回填历史 thinking token（CC 日志）
 npm run import       # 手动导入 CSV/JSON（--template / --list / --undo）
 npm run config       # 查看/设置 USD→CNY 汇率（--usd-cny 7.25）
 npm run accept       # 适配器+价格体系验收（8 项）
-npm run smoke        # Playwright UI 冒烟（47 项，需本机 chromium）
+npm run smoke        # Playwright UI 冒烟（84 项，需本机 chromium）
 ```
 
 数据目录：`~/.token-dashboard/`（`usage.db` / `cursor.json` / `settings.json` / `prices.user.json` / `daemon.log` / `last-sync.json`）。
