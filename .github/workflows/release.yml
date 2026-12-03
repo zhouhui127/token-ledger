@@ -32,5 +32,14 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           if (-not $tag) { $tag = (git describe --tags --abbrev=0) }
-          $zips = Get-ChildItem dist\*.zip | Select-Object -ExpandProperty FullName
-          gh release create $tag $zips --generate-notes --title "Token Ledger $tag"
+          # 幂等：Release 若已由本地 gh release create 建好（带手工构建的 zip），这里跳过，别报红
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output "release $tag already exists - skip"
+            exit 0
+          }
+          $ver = $tag -replace '^v', ''
+          $zip = Get-ChildItem "dist\token-ledger-v$ver.zip" -ErrorAction SilentlyContinue
+          if (-not $zip) { $zip = Get-ChildItem dist\*.zip }
+          if (-not $zip) { Write-Error 'no zip built'; exit 1 }
+          gh release create $tag $zip.FullName --generate-notes --title "Token Ledger $tag"
