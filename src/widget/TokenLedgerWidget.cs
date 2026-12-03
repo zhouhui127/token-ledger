@@ -36,11 +36,14 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool interactive = false;
-        foreach (string a in args)
+        string shot = null;
+        for (int i = 0; i < args.Length; i++)
         {
-            if (a == "--interactive") interactive = true;
+            if (args[i] == "--interactive") interactive = true;
+            else if (args[i] == "--shot" && i + 1 < args.Length) shot = args[i + 1];
         }
-        Application.Run(new WidgetForm(interactive));
+        var form = new WidgetForm(interactive, shot);
+        Application.Run(form);
     }
 }
 
@@ -107,10 +110,12 @@ internal sealed class WidgetForm : Form
     string status = "";
     string mode = "small";
     bool wantTopmost = true;
+    readonly string shotPath;      // 非空 → 绘制后导出 PNG 并退出（用于生成文档截图）
 
-    public WidgetForm(bool interactive)
+    public WidgetForm(bool interactive, string shotPath)
     {
         this.interactive = interactive;
+        this.shotPath = shotPath;
         scale = Math.Max(1f, GetDpiForSystem() / 96f);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -138,6 +143,27 @@ internal sealed class WidgetForm : Form
             ApplySettings();
             ApplyServerPosition();
             Invalidate();
+            if (shotPath != null)
+            {
+                // 文档截图：分层窗口无法被屏幕截图捕获（CopyFromScreen/BitBlt 都只拿到后面的窗口）
+                // → 直接用同一个 DrawContent 自绘到离屏位图导出，所见即所得
+                try
+                {
+                    using (Bitmap bmp = new Bitmap(ClientSize.Width, ClientSize.Height))
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                            g.Clear(Color.FromArgb(26, 30, 26));
+                            DrawContent(g, ClientSize.Width, ClientSize.Height);
+                        }
+                        bmp.Save(shotPath, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+                catch { }
+                Close();
+            }
         };
         FormClosed += delegate
         {

@@ -5,6 +5,29 @@
 
 版本：v1.13.0（2026-12-02 按项目聚合 + 环比行 + 补价 + 24 小时柱状图 + 挂件可拖动）
 
+## 安装 / 下载
+
+**给朋友（推荐）**：下载 [Releases](https://github.com/<owner>/token-ledger/releases) 里的
+`token-ledger-v*.zip` → 解压 → 双击 `install.cmd` → 自动装便携 Node、建桌面快捷方式、打开应用。
+详见 [README-FRIEND.md](README-FRIEND.md)。
+
+**自己跑（需 Node ≥ 22.5）**：
+
+```bash
+git clone https://github.com/<owner>/token-ledger.git
+cd token-ledger
+npm install          # 无第三方依赖，此步仅校验环境
+node src/index.mjs web --open     # 起服务并打开窗口
+node src/index.mjs autostart on   # 开机自启（后台增量同步）
+```
+
+数据默认落在 `%USERPROFILE%\.token-dashboard\`（可用环境变量 `TOKEN_DASHBOARD_HOME` 改）。
+**纯本地、无账号、无遥测、不上传任何数据**。
+
+## 许可证
+
+[MIT](LICENSE) —— 随便用、随便改、商用也行。
+
 ## 覆盖范围
 
 | 工具 | 采集方式 | 状态 |
