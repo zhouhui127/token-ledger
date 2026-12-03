@@ -5,6 +5,11 @@
   "type": "module",
   "license": "MIT",
   "description": "Local-first AI agent token usage collector",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhouhui127/token-ledger.git"
+  },
+  "homepage": "https://github.com/zhouhui127/token-ledger",
   "keywords": [
     "token",
     "llm",

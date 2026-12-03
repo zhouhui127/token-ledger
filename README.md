@@ -14,7 +14,7 @@
 **自己跑（需 Node ≥ 22.5）**：
 
 ```bash
-git clone https://github.com/<owner>/token-ledger.git
+git clone https://github.com/zhouhui127/token-ledger.git
 cd token-ledger
 npm install          # 无第三方依赖，此步仅校验环境
 node src/index.mjs web --open     # 起服务并打开窗口

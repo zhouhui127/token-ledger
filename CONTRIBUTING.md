@@ -10,7 +10,7 @@
 - Windows 为主（桌面挂件是 C# WinForms），其他平台的 Web 部分理论上可跑
 
 ```bash
-git clone https://github.com/<owner>/token-ledger.git
+git clone https://github.com/zhouhui127/token-ledger.git
 cd token-ledger
 npm install            # 无依赖，此步仅校验环境
 node src/index.mjs web --open
