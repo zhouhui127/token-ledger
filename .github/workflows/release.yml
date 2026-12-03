@@ -1,0 +1,36 @@
+name: Release
+
+# 打 tag 即生成可下载的 zip（Windows 便携包，含桌面挂件 exe）
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build dist zip
+        run: npm run dist
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if (-not $tag) { $tag = (git describe --tags --abbrev=0) }
+          $zips = Get-ChildItem dist\*.zip | Select-Object -ExpandProperty FullName
+          gh release create $tag $zips --generate-notes --title "Token Ledger $tag"

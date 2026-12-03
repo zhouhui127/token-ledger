@@ -1,9 +1,33 @@
 // UI 冒烟：真实 Chromium 渲染 + 价格编辑器全链路（补价→重算→删除→恢复）。
 // 用法: node scripts/smoke-ui.mjs [--port 7789]
-import { chromium } from 'file:///D:/WorkSpace/code/campus-3d-lab/node_modules/playwright/index.mjs';
+//
+// Playwright 不是本项目的运行时依赖（主程序零第三方依赖），这里动态解析：
+//   1) 环境变量 PLAYWRIGHT_MODULE 指定的模块
+//   2) 本地 node_modules 里的 playwright（npm i -D playwright && npx playwright install chromium）
+//   3) 兜底：作者机器上的固定路径
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+async function loadChromium() {
+  const candidates = [
+    process.env.PLAYWRIGHT_MODULE,
+    'playwright',
+    'file:///D:/WorkSpace/code/campus-3d-lab/node_modules/playwright/index.mjs',
+  ].filter(Boolean);
+  const errs = [];
+  for (const c of candidates) {
+    try {
+      const m = await import(c);
+      if (m && m.chromium) return m.chromium;
+    } catch (e) {
+      errs.push(`${c}: ${e.code || e.message}`);
+    }
+  }
+  console.error('[FATAL] 找不到 playwright。装法：npm i -D playwright && npx playwright install chromium');
+  errs.forEach((e) => console.error('  - ' + e));
+  process.exit(2);
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(HERE, '..', 'docs');
@@ -19,7 +43,11 @@ function check(name, ok, detail = '') {
   console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ' — ' + detail : ''}`);
 }
 
-const browser = await chromium.launch({ channel: 'chromium', headless: true });
+const chromium = await loadChromium();
+const browser = await chromium.launch({
+  channel: process.env.PLAYWRIGHT_CHANNEL || 'chromium',
+  headless: true,
+});
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });

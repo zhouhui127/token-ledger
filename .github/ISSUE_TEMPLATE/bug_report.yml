@@ -1,0 +1,59 @@
+name: 问题反馈
+description: 工具没识别 / 数字不对 / 跑不起来
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！**请先看下面这条**，能省掉一轮来回：
+        Token Ledger 只读取本机日志，不联网、不上传。绝大多数"数字不对"是因为
+        某个工具没装 / 没启用，或者它的 token 本身走的是订阅额度（不计费）。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 设置页右下角或 `node src/index.mjs status` 显示的版本号
+      placeholder: v1.16.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: tools
+    attributes:
+      label: 涉及哪些工具
+      multiple: true
+      options:
+        - Claude Code
+        - WorkBuddy
+        - OpenClaw
+        - MiniMax Code
+        - DeepSeek Harness
+        - ZCode
+        - Trae（代理导入）
+        - 桌面挂件
+        - 不确定 / 全部
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 期望是什么、实际是什么；如果是数字不对，请说明期望值与差多少
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: `node src/index.mjs status` 的输出
+      description: 贴文本即可（不含密钥）；如含敏感信息请自行删掉
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认数据目录 `~/.token-dashboard/` 中没有需要保密的内容（如需可先清空再复现）

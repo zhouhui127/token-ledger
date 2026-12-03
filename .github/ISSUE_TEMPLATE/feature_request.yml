@@ -1,0 +1,26 @@
+name: 功能建议
+description: 新工具接入 / 新视图 / 新口径
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 描述场景比描述功能更有帮助 —— 现有能力为什么不够
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的做法（可留空）
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 期望范围
+      options:
+        - 只改本机看板（Web）
+        - 本机看板 + 桌面挂件
+        - 新增一个 AI 工具的采集适配器
+        - 不确定
+    validations:
+      required: true

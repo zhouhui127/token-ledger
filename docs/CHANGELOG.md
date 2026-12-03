@@ -93,10 +93,10 @@
 - 服务端 `/api/summary` 新增 `mom` 字段（label / from / to / totals / cost / subscriptionMonthlyCny）。
 - 冒烟 80/80（新增 2 条环比断言）；验收 11/11
 
-## v1.11.1 — 2026-12-01（ZCode 免费额度不计费 + 修跨月模型深度页退化）
+## v1.11.1 — 2026-12-01（免费额度订阅不计费 + 修跨月模型深度页退化）
 
-- **ZCode 免费额度**（用户确认用的是智谱 GLM 免费额度、不计费）：
-  登记订阅条目 `sub-zcode-free`（¥0，covers=['zcode']，from=2026-11）
+- **免费额度订阅不计费**（某工具的免费档，登记为 `sub-<tool>-free`，¥0，covers=[该工具]）：
+  覆盖工具的模型若官方按量价未公布，走 `covered` 分支
   → GLM-5.4 官方按量价未公布，走 `covered` 分支：token 层不估、**不计入任何金额**，
   且从"未计价"清单消失（该 SQL 已排除 `covered`）
   → 范围内未计价模型**清零**（此前只剩 glm-5.4 21 条）
@@ -360,8 +360,8 @@
 
 ### 费用口径（多轮用户纠正后定稿）
 - 三层账：精确（按量实付）/ 估算（等价参考/占位/自算）/ 订阅固定成本单列
-- 订阅 covers + includedCredits：WB 免费档(08→09)/高级版(10 起,¥199)、百炼 Lite 尝鲜(11 起,¥19.5,
-  covers claude-code)、方舟 Pro(05→10 停续费)；credit=订阅+赠送配额消耗边际 0
+- 订阅 covers + includedCredits：订阅条目可声明覆盖的工具与月含额，
+  credit=订阅+赠送配额消耗边际 0（各订阅的具体档位与月费由使用者自行登记，不在文档中固化）
 - 10 条官价条目（MiniMax M3/M3.1-Flash、GLM-5.2/5.3-Flash、DeepSeek V4.1-Flash 峰谷、
   Hy4、Kimi K3.1-Pro、qwen4-max 参考、Anthropic 三档），均带来源与核对日期
 - credit→CNY 0.048（CodeBuddy 官方加量包面值）；U+FFFD 拒收闸防编码脏数据
