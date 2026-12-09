@@ -7,6 +7,7 @@
 // 不带该参数会各自新分配一个黑控制台（用户曾反馈"疯狂弹黑框"）。
 import net from 'node:net';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -16,8 +17,9 @@ const ROOT = path.dirname(HERE);
 const PORT = Number(process.env.TOKEN_DASHBOARD_PORT || 7789);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA_DIR =
-  process.env.TOKEN_DASHBOARD_HOME ||
-  path.join(process.env.USERPROFILE || '', '.token-dashboard');
+  process.env.TOKEN_DASHBOARD_HOME || path.join(os.homedir(), '.token-dashboard');
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
 
 /** 端口就绪探测（TCP 直连，毫秒级；不用 HTTP 以免 summary 计算拖慢启动） */
 function probe() {
@@ -88,27 +90,45 @@ if (checkOnly) {
 }
 
 if (!noBrowser) {
-  const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-  const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-  const browser = fs.existsSync(edge) ? edge : fs.existsSync(chrome) ? chrome : null;
-  const appLnk = path.join(ROOT, 'desktop', 'app-window.lnk');
-  if (browser && fs.existsSync(appLnk)) {
-    // 经 explorer 委托快捷方式开窗（用户 shell 进程，GUI 可见；node 直接 spawn 实测不生效）
-    spawn('explorer.exe', [appLnk], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  } else if (browser) {
-    spawn(
-      'powershell.exe',
-      ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', `Start-Process -FilePath '${browser}' -ArgumentList '--app=${BASE}','--window-size=1440,960'`],
-      { detached: true, stdio: 'ignore', windowsHide: true },
-    ).unref();
+  if (IS_WIN) {
+    const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+    const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    const browser = fs.existsSync(edge) ? edge : fs.existsSync(chrome) ? chrome : null;
+    const appLnk = path.join(ROOT, 'desktop', 'app-window.lnk');
+    if (browser && fs.existsSync(appLnk)) {
+      // 经 explorer 委托快捷方式开窗（用户 shell 进程，GUI 可见；node 直接 spawn 实测不生效）
+      spawn('explorer.exe', [appLnk], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } else if (browser) {
+      spawn(
+        'powershell.exe',
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', `Start-Process -FilePath '${browser}' -ArgumentList '--app=${BASE}','--window-size=1440,960'`],
+        { detached: true, stdio: 'ignore', windowsHide: true },
+      ).unref();
+    } else {
+      spawn('cmd', ['/c', 'start', '', BASE], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    }
+  } else if (IS_MAC) {
+    // macOS：open -na "<App>" --args --app=URL → 独立实例的无框 app 窗口（等价 Windows 的 app-mode）
+    const apps = ['Google Chrome', 'Microsoft Edge', 'Chromium', 'Brave Browser'];
+    const found = apps.find((a) => fs.existsSync(path.join('/Applications', `${a}.app`)));
+    if (found) {
+      spawn(
+        'open',
+        ['-na', found, '--args', `--app=${BASE}`, '--window-size=1440,960'],
+        { detached: true, stdio: 'ignore' },
+      ).unref();
+    } else {
+      spawn('open', [BASE], { detached: true, stdio: 'ignore' }).unref();
+    }
   } else {
-    spawn('cmd', ['/c', 'start', '', BASE], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    spawn('xdg-open', [BASE], { detached: true, stdio: 'ignore' }).unref();
   }
 }
 
 // 200% DPI 下 Edge 供任务栏 32 物理小图被放大=马赛克；外部 WM_SETICON 直供 64 光栅。
 // 该 ps1 首次运行要现场编译 C#（数秒），故：仅挂件启用时才跑、隐藏窗口、异步不阻塞开窗。
-if (!checkOnly) {
+// macOS/Linux 无 WinForms 挂件，跳过。
+if (!checkOnly && IS_WIN) {
   let widgetOn = false;
   try {
     const res = await fetch(`${BASE}/api/widget`);

@@ -77,8 +77,20 @@ let miniCache = null;
 
 const DEFAULT_WIDGET = { enabled: true, topmost: true, size: 'small', posX: null, posY: null, posSeq: 0 };
 const WIDGET_EXE = path.join(HERE, '..', 'desktop', 'token-ledger-widget.exe');
+// macOS 挂件是 Swift 编的 .app（由 CI 预编译，用户机器无需 Xcode）
+const WIDGET_MAC_APP = path.join(HERE, '..', 'desktop', 'macos', 'TokenLedgerWidget.app');
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
 
 function widgetRunning() {
+  if (IS_MAC) {
+    try {
+      const r = spawnSync('pgrep', ['-f', 'TokenLedgerWidget'], { encoding: 'utf8' });
+      return r.status === 0 && Boolean((r.stdout || '').trim());
+    } catch {
+      return false;
+    }
+  }
   try {
     const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq token-ledger-widget.exe', '/NH'], { encoding: 'utf8', windowsHide: true });
     return r.status === 0 && /token-ledger-widget\.exe/i.test(r.stdout || '');
@@ -89,6 +101,12 @@ function widgetRunning() {
 
 function startWidget() {
   try {
+    if (IS_MAC) {
+      const bin = path.join(WIDGET_MAC_APP, 'Contents', 'MacOS', 'TokenLedgerWidget');
+      if (!fs.existsSync(bin)) return false;
+      spawn(bin, [], { detached: true, stdio: 'ignore' }).unref();
+      return true;
+    }
     if (!fs.existsSync(WIDGET_EXE)) return false;
     spawn(WIDGET_EXE, [], { detached: true, stdio: 'ignore' }).unref();
     return true;
@@ -99,6 +117,10 @@ function startWidget() {
 
 function stopWidget() {
   try {
+    if (IS_MAC) {
+      spawnSync('pkill', ['-f', 'TokenLedgerWidget'], { encoding: 'utf8' });
+      return;
+    }
     spawnSync('taskkill', ['/IM', 'token-ledger-widget.exe', '/F'], { encoding: 'utf8', windowsHide: true });
   } catch {
     // 未运行

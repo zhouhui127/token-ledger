@@ -3,15 +3,20 @@
 本地优先的 Windows 桌面统计工具：采集本机 AI Agent 工具的每日 token 消耗，按版本化价格表做费用估算，
 区分**精确 / 估算 / 订阅固定成本**三层账。数据 100% 留在本机（SQLite + JSON），无任何云端上传。
 
-版本：v1.16.0（2026-12-03 开源发布：MIT 许可 + 脱敏截图 + 挂件 `--shot` 导出；v1.13–1.15 按项目聚合 / 24 小时柱状图 / 缓存与分页提速）
+版本：v1.17.0（2026-12-08 **macOS 版本**：.pkg 安装包 + 菜单栏挂件 + LaunchAgent 自启 + 三平台 CI；
+v1.16 开源发布；v1.13–1.15 按项目聚合 / 24 小时柱状图 / 缓存与分页提速）
 
 ## 安装 / 下载
 
-**给朋友（推荐）**：下载 [Releases](./releases) 里的
+**Windows（给朋友）**：下载 [Releases](./releases) 里的
 `token-ledger-v*.zip` → 解压 → 双击 `install.cmd` → 自动装便携 Node、建桌面快捷方式、打开应用。
 详见 [README-FRIEND.md](README-FRIEND.md)。
 
-**自己跑（需 Node ≥ 22.5）**：
+**macOS（给朋友）**：下载 Releases 里的 `TokenLedger-*.pkg` → 双击安装 →
+「应用程序」里出现 Token Ledger（首次若提示「无法验证开发者」，**右键点开 → 选「打开」**）。
+zip 版（解压双击 `install.command`）也有。详见 [README-FRIEND-MAC.md](README-FRIEND-MAC.md)。
+
+**自己跑（需 Node ≥ 22.15）**：
 
 ```bash
 git clone https://github.com/zhouhui127/token-ledger.git
@@ -41,6 +46,34 @@ node src/index.mjs autostart on   # 开机自启（后台增量同步）
 | Trae | DB 加密不可直采；**代理导入通道**（source=proxy，model 可能 unknown） | ✅ 导入通道 |
 | 豆包 / 智谱清言 | 消费级客户端无本地 token 日志 | ❌ 裁决排除 |
 | （范围外）Kimi Code / Codex CLI | 适配器保留，UI 标"范围外" | 数据保留 |
+
+## macOS 版本（v1.17.0）
+
+看板本身是 Node 写的，**核心跨平台**：8 个适配器全部用 `os.homedir()` 定位日志，
+SQLite 用 Node 内置 `node:sqlite`，无任何平台相关依赖。macOS 版补的是**外壳层**：
+
+| | Windows | macOS |
+|---|---|---|
+| 安装 | `install.cmd` → `%LOCALAPPDATA%\TokenLedger` | `TokenLedger.pkg` → `/Applications`（或 zip 双击 `install.command`）→ `~/Applications/TokenLedger` |
+| 桌面形态 | 桌面/开始菜单快捷方式 → Edge app-mode 无框窗 | `.app` bundle + 桌面 `.command` → Chrome/Edge app-mode 无框窗（`open -na <App> --args --app=URL`） |
+| 常驻小挂件 | WinForms 浮动卡片（真圆角/鼠标穿透/可拖动） | **Swift 菜单栏项**：菜单栏显示今日 token，点开看费用与环比（CI 用 `swiftc` 预编译成 `.app`，**用户机器不需要装 Xcode**） |
+| 开机自启 | 启动文件夹 `TokenDashboardDaemon.vbs` | **LaunchAgent** `~/Library/LaunchAgents/com.tokenledger.daemon.plist`（`launchctl bootstrap`） |
+| Node | ≥ 22.15，没有就装便携版 | ≥ 22.15，没有就装便携版（npmmirror 优先，nodejs.org 兜底），**不改动系统 PATH、不需要 sudo** |
+| 数据目录 | `~/.token-dashboard` | `~/.token-dashboard`（同一套口径） |
+
+- **自启必须用户明确同意**：安装脚本会当场问「是否注册开机自启」；pkg 静默安装则**默认不注册**，
+  需要时用户自己执行 `node "/Applications/TokenLedger.app/Contents/Resources/app/src/index.mjs" autostart on`
+- **不碰 Gatekeeper**：安装器不做任何 `xattr` 操作、不要求管理员权限。
+  未公证的包首次打开被拦时，**右键点开 → 选「打开」** 即可（macOS 对未上架开源软件的正规路径）
+- **CI 三平台矩阵**：`.github/workflows/ci.yml` 在 windows / macOS / Linux 上跑
+  `npm run smoke:portable`（空数据目录也能跑，不依赖本机真实数据），
+  macOS runner 额外编译 Swift 挂件、打 `zip` + `pkg`，并**实装一次真起服务**验证
+
+```bash
+npm run smoke:portable   # 跨平台冒烟（空库可用，CI 用）
+npm run install:mac      # 在 macOS 上安装到 ~/Applications
+npm run dist:mac         # 在 macOS 上打 zip + pkg（需 macOS 自带的 zip/pkgbuild）
+```
 
 ## 桌面形态（v1.1.0）
 
@@ -170,5 +203,9 @@ npm run smoke        # Playwright UI 冒烟（84 项，需本机 chromium）
 - DeepSeek 高峰缓存命中价未公开核实，沿用空闲价（条目备注标明）
 - 账户维度不做（日志无账户字段）；代理校验层不做（日志口径自洽，工程量大）
 - OpenClaw 归档会被工具定期清理：同步频率需跑赢清理周期（`daemon --interval 5` 可加快）
+- **macOS**：部分工具是 Windows 独占（WorkBuddy / ZCode / MiniMax Code / DeepSeek Harness），
+  Mac 上装不了 → 采不到是预期行为，工具状态卡会标出来；
+  桌面挂件在 macOS 上是**菜单栏形态**（Windows 是浮动卡片），形态不同但数据口径完全一致
+- macOS 的 `.pkg` 未做苹果公证，首次打开需右键 →「打开」放行一次
 
 详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。

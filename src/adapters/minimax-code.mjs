@@ -135,6 +135,26 @@ function sessionIdFromPath(file) {
   return last.slice('session_'.length);
 }
 
+/**
+ * 会话目录名里带会话开始时间（UTC）：.../sessions/YYYY/MM/DD/HH-mm-ss-mmm-session_xxx/
+ * 部分 usage 记录本身没有 timestamp 字段 → 以前会落成 ts=0（1970-01-01），
+ * 结果既匹配不到价格版本（未计价）、也从月度视图里整个消失。用目录时间兜底。
+ */
+export function tsFromSessionPath(file) {
+  const m = String(file).match(/(\d{4})[\\/](\d{2})[\\/](\d{2})[\\/](\d{2})-(\d{2})-(\d{2})-(\d{3})/);
+  if (!m) return undefined;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]);
+}
+
+/** 目录时间也解析不出来时，用文件 mtime 兜底 */
+function tsFromFileMtime(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
 const manifestCache = new Map();
 
 function projectPathFor(file) {
@@ -196,6 +216,8 @@ export function sync({ cursor, db }) {
     if (missing) continue;
     const sessionId = sessionIdFromPath(file);
     const projectPath = projectPathFor(file);
+    // 时间戳兜底：记录里没有就用会话目录名里的 UTC 时间，再不行用文件 mtime
+    const fileTs = tsFromSessionPath(file) ?? tsFromFileMtime(file);
 
     for (const { text, start } of lines) {
       scanned++;
@@ -216,7 +238,7 @@ export function sync({ cursor, db }) {
         buildEvent({
           provider: id,
           dedupeKey: `${id}:${rec.message_id || rec.id || sha1(`${file}:${start}:${text}`)}`,
-          ts: rec.timestamp ?? rec.time ?? rec.created_at ?? rec.message?.timestamp,
+          ts: rec.timestamp ?? rec.time ?? rec.created_at ?? rec.message?.timestamp ?? fileTs,
           modelRaw: rec.routed_model || rec.model || rec.message?.model || '',
           // Anthropic 语义 input 不含缓存；OpenAI 语义（旧候选）才减
           inputFresh: schema.inputIncludesCache === false ? input : Math.max(0, input - cacheRead - cacheWrite),

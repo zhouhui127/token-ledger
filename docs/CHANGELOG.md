@@ -1,5 +1,43 @@
 # Changelog
 
+## v1.17.0 - 2026-12-08 (macOS 版本)
+
+- **核心本来就跨平台**：8 个适配器全部用 `os.homedir()` 定位日志、SQLite 用 Node 内置
+  `node:sqlite`、无平台相关依赖 —— macOS 版补的是**外壳层**
+- **macOS 自启**：`autostart on/off` 支持 LaunchAgent
+  (`~/Library/LaunchAgents/com.tokenledger.daemon.plist` + `launchctl bootstrap`/`bootout`)；
+  原来的「只实现了 Windows」分支改为「Windows 与 macOS」（Linux 仍提示手动配置）
+- **跨平台启动器**：`scripts/launch.mjs` 数据目录改用 `os.homedir()`（原先写死 `USERPROFILE`）；
+  macOS 开窗用 `open -na "Google Chrome" --args --app=URL`（等价 Windows 的 app-mode），
+  依次尝试 Chrome / Edge / Chromium / Brave，都没有则退回默认浏览器
+- **跨平台挂件开关**：`src/server.mjs` 的 start/stop/running 按平台分流
+  （Windows tasklist/taskkill，macOS pgrep/pkill + `desktop/macos/TokenLedgerWidget.app`）
+- **macOS 菜单栏挂件**（新增 `src/widget/macos/TokenLedgerWidget.swift`）：Swift + AppKit，
+  菜单栏显示今日 token，点开是菜单（今日 token / 费用拆分 / 较昨日环比 / 打开看板 / 退出），
+  60s 轮询 `/api/mini.txt`；用 `swiftc` 编译成 `.app` 并做 ad-hoc 本地签名
+  （**CI 上编译，用户的 Mac 不需要装 Xcode**）
+- **macOS 安装器**（新增 `scripts/install-macos.sh` / `install-macos.sh` / `install.command`）：
+  装到 `~/Applications/TokenLedger.app`（不需要 sudo、不污染系统 PATH）、
+  桌面放 `Token Ledger.command`、Node 缺失时自动下便携版（npmmirror 优先，nodejs.org 兜底，
+  逻辑收敛到 `scripts/ensure-node.sh`）
+- **安全边界（重要）**：
+  - 安装器**不做任何 `xattr` 操作**，不碰 Gatekeeper / quarantine，也不要求管理员权限；
+    未公证的包首次打开被拦时，用户右键点开选「打开」即可
+  - **开机自启属于登录持久化**，必须用户当场明确同意才注册：安装脚本会问一次，
+    非交互环境（pkg 静默安装 / CI）一律跳过并告知后续如何自行开启
+- **macOS 分发包**（新增 `scripts/make-dist-macos.sh`）：`token-ledger-mac-v*.zip`（解压双击
+  `install.command`）+ `TokenLedger-*.pkg`（双击用「安装器」装进 /Applications）
+- **CI 三平台矩阵**（新增 `.github/workflows/ci.yml`）：windows / macOS / Linux 跑
+  `npm run smoke:portable`；macOS runner 额外编译 Swift 挂件、打 zip + pkg，
+  并**实装一次真起服务**验证（`installer -pkg -target /` → 起服务 → curl /api/summary）
+- **新增 `scripts/smoke-portable.mjs`**：跨平台冒烟，**空数据目录也能跑**（不依赖本机真实数据），
+  在临时 `TOKEN_DASHBOARD_HOME` 里跑，26 项断言（接口 / 24 小时序列结构 / 适配器探测 /
+  定价引擎 / mini.txt 载荷 / 首页渲染）；与 `smoke-ui.mjs`（深度 UI 断言，依赖真实数据）分工
+- **修 engines 声明**：`node >=22.5` → `>=22.15.0` —— `zlib.zstdDecompressSync`
+  （DeepSeek Harness 的 .zstd 归档）从 22.15 才有，22.5~22.14 会直接崩
+- 文档：新增 `README-FRIEND-MAC.md`（Mac 朋友指南），README 补 macOS 对照表
+- 冒烟：portable 26/26；原有 UI 冒烟 84/84
+
 ## v1.16.0 — 2026-12-03（开源发布准备）
 
 - **新增 MIT LICENSE**，README 补「安装 / 下载」与「许可证」章节

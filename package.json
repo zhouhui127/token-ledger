@@ -1,6 +1,6 @@
 {
   "name": "token-ledger",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "cost"
   ],
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.15.0"
   },
   "bin": {
     "token-dashboard": "src/index.mjs"
@@ -39,8 +39,13 @@
     "config": "node --disable-warning=ExperimentalWarning src/index.mjs config",
     "accept": "node --disable-warning=ExperimentalWarning scripts/accept.mjs",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke-ui.mjs",
+    "smoke:portable": "node --disable-warning=ExperimentalWarning scripts/smoke-portable.mjs",
     "launch": "node --disable-warning=ExperimentalWarning scripts/launch.mjs",
     "shortcut": "powershell -File scripts/install-shortcut.ps1",
+    "install:mac": "bash scripts/install-macos.sh install",
+    "uninstall:mac": "bash scripts/install-macos.sh uninstall",
+    "dist:mac": "bash scripts/make-dist-macos.sh",
+    "widget:mac": "bash scripts/build-widget-macos.sh",
     "dist": "node scripts/make-dist.mjs",
     "verify": "npm run accept && npm run smoke"
   }

@@ -1,6 +1,6 @@
 name: Release
 
-# 打 tag 即生成可下载的 zip（Windows 便携包，含桌面挂件 exe）
+# 打 tag 即生成可下载的 zip（Windows 便携包，含桌面挂件 exe）+ macOS 的 zip/pkg
 on:
   push:
     tags:
@@ -43,3 +43,27 @@ jobs:
           if (-not $zip) { $zip = Get-ChildItem dist\*.zip }
           if (-not $zip) { Write-Error 'no zip built'; exit 1 }
           gh release create $tag $zip.FullName --generate-notes --title "Token Ledger $tag"
+
+  release-mac:
+    runs-on: macos-latest
+    needs: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build macOS assets (Swift 挂件 + zip + pkg)
+        run: bash scripts/make-dist-macos.sh
+
+      - name: Upload macOS assets to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ -z "$tag" ]; then tag="$(git describe --tags --abbrev=0)"; fi
+          gh release upload "$tag" dist/token-ledger-mac-*.zip dist/*.pkg --clobber
+          echo "macOS assets uploaded to $tag"

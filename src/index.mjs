@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ADAPTERS, pickAdapters } from './adapters/index.mjs';
 import { loadCursor, saveCursor } from './core/cursor.mjs';
@@ -19,11 +19,11 @@ import {
   setMeta,
   undoImportBatch,
 } from './core/db.mjs';
-import { DATA_DIR, DB_PATH } from './core/paths.mjs';
+import { DATA_DIR, DB_PATH, HOME } from './core/paths.mjs';
 import { runSync } from './core/sync.mjs';
 import { csvTemplate, parseImport } from './core/importer.mjs';
 import { repriceAll } from './core/reprice.mjs';
-import { backfillThinking } from './core/backfill.mjs';
+import { backfillMissingTs, backfillThinking } from './core/backfill.mjs';
 import { loadPricing, saveSettings, toCny } from './core/pricing.mjs';
 import { startServer } from './server.mjs';
 
@@ -32,6 +32,7 @@ const DAEMON_LOG = path.join(DATA_DIR, 'daemon.log');
 const DAEMON_PID = path.join(DATA_DIR, 'daemon.pid');
 const DAEMON_VBS = path.join(DATA_DIR, 'daemon.vbs');
 const STARTUP_NAME = 'TokenDashboardDaemon.vbs';
+const MAC_LABEL = 'com.tokenledger.daemon';
 
 const HELP = `token-dashboard — 本地优先的 AI Agent token 用量统计
 
@@ -286,12 +287,19 @@ function cmdConfig(args) {
 }
 
 function cmdBackfill(args) {
-  const stats = backfillThinking(openDb());
+  const db = openDb();
+  const stats = backfillThinking(db);
+  const tsStats = backfillMissingTs(db);
   if (args.json) {
-    console.log(JSON.stringify(stats, null, 2));
+    console.log(JSON.stringify({ ...stats, missingTs: tsStats }, null, 2));
     return;
   }
   console.log(`回填完成：扫描 ${fmt(stats.files)} 个文件 / ${fmt(stats.scanned)} 条含 thinking 记录，更新 ${fmt(stats.updated)} 行`);
+  console.log(`补时间戳：${fmt(tsStats.scanned)} 条 ts=0 → 更新 ${fmt(tsStats.updated)} 行`);
+  if (tsStats.updated > 0) {
+    const rp = repriceAll(db);
+    console.log(`重算费用：已计价 ${fmt(rp.priced)} ｜ 未计价 ${fmt(rp.unpriced)}`);
+  }
 }
 
 function cmdReprice(args) {
@@ -419,17 +427,67 @@ function writeVbs() {
   return DAEMON_VBS;
 }
 
+function macAgentPath() {
+  return path.join(HOME, 'Library', 'LaunchAgents', `${MAC_LABEL}.plist`);
+}
+
+/** macOS LaunchAgent plist：登录时后台跑 daemon（增量同步），日志落 DATA_DIR/daemon.log */
+function macAgentPlist() {
+  const workdir = path.dirname(path.dirname(ENTRY));
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>Label</key><string>' + MAC_LABEL + '</string>',
+    '  <key>ProgramArguments</key>',
+    '  <array>',
+    '    <string>' + esc(process.execPath) + '</string>',
+    '    <string>' + esc(ENTRY) + '</string>',
+    '    <string>daemon</string>',
+    '  </array>',
+    '  <key>WorkingDirectory</key><string>' + esc(workdir) + '</string>',
+    '  <key>RunAtLoad</key><true/>',
+    '  <key>KeepAlive</key><false/>',
+    '  <key>ProcessType</key><string>Background</string>',
+    '  <key>StandardOutPath</key><string>' + esc(DAEMON_LOG) + '</string>',
+    '  <key>StandardErrorPath</key><string>' + esc(DAEMON_LOG) + '</string>',
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n');
+}
+
 function cmdAutostart(args) {
   const mode = (args._[1] || 'on').toLowerCase();
+  const isMac = process.platform === 'darwin';
 
   if (mode === 'off') {
-    const target = path.join(startupDir(), STARTUP_NAME);
     let removed = false;
-    try {
-      fs.unlinkSync(target);
-      removed = true;
-    } catch {
-      // 本来就没注册
+    if (isMac) {
+      // macOS：bootout 掉 LaunchAgent（必须先 unload，否则 KeepAlive 会把它拉回来）
+      try {
+        spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${MAC_LABEL}`], {
+          encoding: 'utf8',
+        });
+      } catch {
+        // 未加载
+      }
+      try {
+        fs.unlinkSync(macAgentPath());
+        removed = true;
+      } catch {
+        // 本来就没注册
+      }
+    } else {
+      const target = path.join(startupDir(), STARTUP_NAME);
+      try {
+        fs.unlinkSync(target);
+        removed = true;
+      } catch {
+        // 本来就没注册
+      }
     }
     const pid = runningPid();
     if (pid) {
@@ -452,8 +510,34 @@ function cmdAutostart(args) {
     return;
   }
 
+  if (isMac) {
+    const plist = macAgentPath();
+    fs.mkdirSync(path.dirname(plist), { recursive: true });
+    fs.writeFileSync(plist, macAgentPlist(), 'utf8');
+    // 先 bootout 再 bootstrap，避免重复加载报错
+    try {
+      spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${MAC_LABEL}`], {
+        encoding: 'utf8',
+      });
+    } catch {
+      // 未加载
+    }
+    const r = spawnSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, plist], {
+      encoding: 'utf8',
+    });
+    if (r.status !== 0) {
+      // 老系统回退到 load -w
+      spawnSync('launchctl', ['load', '-w', plist], { encoding: 'utf8' });
+    }
+    console.log(`已注册开机自启（LaunchAgent）：${plist}`);
+    console.log(`后台同步间隔：15 分钟（改间隔：token-dashboard daemon --interval 30）`);
+    console.log(`守护日志：${DAEMON_LOG}`);
+    console.log('取消自启：token-dashboard autostart off');
+    return;
+  }
+
   if (process.platform !== 'win32') {
-    console.log('开机自启目前只实现了 Windows。其他系统可手动把 `token-dashboard daemon` 加入登录脚本。');
+    console.log('开机自启目前只实现了 Windows 与 macOS。Linux 可手动把 `token-dashboard daemon` 加入登录脚本。');
     return;
   }
 

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  portable:
+    name: 跨平台冒烟 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 跨平台冒烟（空数据目录，不依赖本机真实数据）
+        run: node scripts/smoke-portable.mjs
+
+  mac-build:
+    name: macOS 分发包
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 编译菜单栏挂件（Swift）
+        run: bash scripts/build-widget-macos.sh
+      - name: 打包 mac zip + pkg
+        run: bash scripts/make-dist-macos.sh
+      - name: 校验 pkg 载荷
+        run: |
+          pkgutil --payload-files dist/*.pkg | head -30
+      - name: 实装验证（装进 /Applications 后真起一次服务）
+        run: |
+          sudo installer -pkg dist/*.pkg -target /
+          ls -la "/Applications/TokenLedger.app/Contents/MacOS/"
+          "/Applications/TokenLedger.app/Contents/MacOS/TokenLedger" --check
+          sleep 2
+          curl -s http://127.0.0.1:7789/api/summary | head -c 200
+          echo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: token-ledger-mac
+          path: |
+            dist/token-ledger-mac-*.zip
+            dist/*.pkg
