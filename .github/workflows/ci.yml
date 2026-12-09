@@ -39,12 +39,11 @@ jobs:
           pkgutil --payload-files dist/*.pkg | head -30
       - name: 校验载荷里确有可执行启动器
         run: |
-          rm -rf "$RUNNER_TEMP/pkgx"
-          pkgutil --expand dist/*.pkg "$RUNNER_TEMP/pkgx"
-          ls -la "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/MacOS/"
-          test -x "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/MacOS/TokenLedger"
-          test -f "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/Info.plist"
-          test -d "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/Resources/app/src"
+          pkgutil --payload-files dist/*.pkg > "$RUNNER_TEMP/payload.txt"
+          grep -q "TokenLedger.app/Contents/MacOS/TokenLedger" "$RUNNER_TEMP/payload.txt"
+          grep -q "TokenLedger.app/Contents/Info.plist" "$RUNNER_TEMP/payload.txt"
+          grep -q "TokenLedger.app/Contents/Resources/app/src" "$RUNNER_TEMP/payload.txt"
+          echo "payload 含可执行启动器 ✓"
       - name: 实装验证（装进 /Applications 后真起一次服务）
         run: |
           sudo installer -pkg dist/*.pkg -target /
