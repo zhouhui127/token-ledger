@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          if (-not $tag) { $tag = (git describe --tags --abbrev=0) }
+          if (-not $tag -or $tag -notlike 'v*') { $tag = (git describe --tags --abbrev=0) }
           # 幂等：Release 若已由本地 gh release create 建好（带手工构建的 zip），这里跳过，别报红
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
@@ -64,6 +64,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [ -z "$tag" ]; then tag="$(git describe --tags --abbrev=0)"; fi
-          gh release upload "$tag" dist/token-ledger-mac-*.zip dist/*.pkg --clobber
+          case "$tag" in v*) ;; *) tag="$(git describe --tags --abbrev=0)" ;; esac
+          gh release upload "$tag" dist/token-ledger-mac-*.zip dist/*.pkg dist/*.dmg --clobber
           echo "macOS assets uploaded to $tag"
