@@ -60,9 +60,16 @@ if command -v pkgbuild >/dev/null 2>&1; then
     --scripts "$SCRIPTS" \
     --identifier com.tokenledger.app \
     --version "$VER" \
-    --install-name "Token Ledger" \
     "$DIST/TokenLedger-$VER.pkg"
   echo "    dist/TokenLedger-$VER.pkg"
+
+  # 再套一层 .dmg（Mac 用户的直觉：双击 dmg → 里面是 pkg → 走系统「安装器」）
+  if command -v productbuild >/dev/null 2>&1; then
+    productbuild --package "$DIST/TokenLedger-$VER.pkg" \
+      --package-path "$DIST" \
+      "$DIST/TokenLedger-$VER.dmg" >/dev/null
+    echo "    dist/TokenLedger-$VER.dmg"
+  fi
 else
   echo "[!] 无 pkgbuild，跳过 pkg 打包"
 fi
