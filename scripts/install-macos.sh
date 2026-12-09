@@ -64,12 +64,14 @@ copy_app_files() {
 }
 
 write_app_bundle() {
-  local appdir="$1" nodebin="$2"
-  mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-  rm -rf "$APP_BUNDLE/Contents/Resources/app"
-  cp -R "$appdir" "$APP_BUNDLE/Contents/Resources/app"
+  # "$1" = app 代码目录  "$2" = node 路径  "$3" = .app bundle 目标路径
+  # （目标路径必须可传：CI 打 pkg 时 bundle 要落在暂存目录里，不能写死 $HOME/Applications）
+  local appdir="$1" nodebin="$2" bundle="$3"
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  rm -rf "$bundle/Contents/Resources/app"
+  cp -R "$appdir" "$bundle/Contents/Resources/app"
 
-  cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
+  cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -88,7 +90,7 @@ write_app_bundle() {
 </plist>
 PLIST
 
-  cat > "$APP_BUNDLE/Contents/MacOS/TokenLedger" <<'LAUNCH'
+  cat > "$bundle/Contents/MacOS/TokenLedger" <<'LAUNCH'
 #!/bin/bash
 # Token Ledger 启动器（双击 .app 即运行本脚本，起服务并开浏览器 app 窗口）
 # 自解析 Node：系统 node → app 内置便携 node（没有就自动下载到 Resources/node）
@@ -107,10 +109,10 @@ if [ -z "$NODE" ]; then
 fi
 exec "$NODE" "$APP/scripts/launch.mjs" "$@"
 LAUNCH
-  chmod +x "$APP_BUNDLE/Contents/MacOS/TokenLedger"
+  chmod +x "$bundle/Contents/MacOS/TokenLedger"
 
-  if [ -f "$APP_BUNDLE/Contents/Resources/app/desktop/token-ledger.icns" ]; then
-    cp "$APP_BUNDLE/Contents/Resources/app/desktop/token-ledger.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+  if [ -f "$bundle/Contents/Resources/app/desktop/token-ledger.icns" ]; then
+    cp "$bundle/Contents/Resources/app/desktop/token-ledger.icns" "$bundle/Contents/Resources/AppIcon.icns"
   fi
 }
 
@@ -151,10 +153,12 @@ cmd_stage() {
   [ -n "$dest" ] || die "用法: install-macos.sh stage <destDir>"
   local src nodebin
   src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  mkdir -p "$dest/TokenLedger.app/Contents/Resources"
-  copy_app_files "$src" "$dest/TokenLedger.app/Contents/Resources/app"
+  mkdir -p "$dest"
+  # 先铺到暂存目录，再搬进 bundle（不能原地搬：write_app_bundle 会先清目标目录）
+  copy_app_files "$src" "$dest/app"
   nodebin="$(command -v node 2>/dev/null || echo /usr/bin/node)"
-  write_app_bundle "$dest/TokenLedger.app/Contents/Resources/app" "$nodebin"
+  write_app_bundle "$dest/app" "$nodebin" "$dest/TokenLedger.app"
+  rm -rf "$dest/app"
   say "已铺好 payload：$dest/TokenLedger.app"
 }
 
@@ -174,7 +178,7 @@ cmd_install() {
   say "    Node：$nodebin"
 
   step "生成 .app 启动器"
-  write_app_bundle "$INSTALL_DIR/app" "$nodebin"
+  write_app_bundle "$INSTALL_DIR/app" "$nodebin" "$APP_BUNDLE"
   say "    $APP_BUNDLE"
 
   step "创建桌面快捷方式"

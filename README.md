@@ -12,7 +12,7 @@ v1.16 开源发布；v1.13–1.15 按项目聚合 / 24 小时柱状图 / 缓存�
 `token-ledger-v*.zip` → 解压 → 双击 `install.cmd` → 自动装便携 Node、建桌面快捷方式、打开应用。
 详见 [README-FRIEND.md](README-FRIEND.md)。
 
-**macOS（给朋友）**：下载 Releases 里的 `TokenLedger-*.pkg` → 双击安装 →
+**macOS（给朋友）**：下载 Releases 里的 `TokenLedger-*.dmg`（或 `.pkg`）→ 双击安装 →
 「应用程序」里出现 Token Ledger（首次若提示「无法验证开发者」，**右键点开 → 选「打开」**）。
 zip 版（解压双击 `install.command`）也有。详见 [README-FRIEND-MAC.md](README-FRIEND-MAC.md)。
 

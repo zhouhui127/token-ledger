@@ -13,8 +13,8 @@
 ### 方式 A：装包（推荐，像装普通软件）
 
 1. 到 [Releases](https://github.com/zhouhui127/token-ledger/releases) 下载
-   `TokenLedger-<版本>.pkg`
-2. 双击它 → 按提示点「安装」
+   `TokenLedger-<版本>.dmg`（或直接下里面的 `.pkg`）
+2. 双击 `.dmg` → 再双击里面的 `TokenLedger-<版本>.pkg` → 按提示点「安装」
 3. 装完后，**应用程序** 里就有 **Token Ledger**；桌面也有一个
    `Token Ledger.command`，双击即可打开看板
 

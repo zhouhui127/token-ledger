@@ -37,6 +37,14 @@ jobs:
       - name: 校验 pkg 载荷
         run: |
           pkgutil --payload-files dist/*.pkg | head -30
+      - name: 校验载荷里确有可执行启动器
+        run: |
+          rm -rf "$RUNNER_TEMP/pkgx"
+          pkgutil --expand dist/*.pkg "$RUNNER_TEMP/pkgx"
+          ls -la "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/MacOS/"
+          test -x "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/MacOS/TokenLedger"
+          test -f "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/Info.plist"
+          test -d "$RUNNER_TEMP/pkgx/TokenLedger.app/Contents/Resources/app/src"
       - name: 实装验证（装进 /Applications 后真起一次服务）
         run: |
           sudo installer -pkg dist/*.pkg -target /
